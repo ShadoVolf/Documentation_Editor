@@ -1,0 +1,49 @@
+name: tests
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Установка ruff
+        run: pip install ruff==0.17.6
+      - name: Проверка кода
+        run: ruff check .
+
+  tests:
+    runs-on: ubuntu-latest
+    services:
+      # Тестовая база: существующие таблицы программ + таблицы приложения.
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: doceditor_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h localhost -proot"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+    env:
+      DE_TEST_DATABASE_URL: mysql+pymysql://root:root@127.0.0.1:3306/doceditor_test?charset=utf8mb4
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Установка зависимостей
+        run: pip install -r requirements-lock.txt
+      - name: Тесты с покрытием
+        run: >-
+          pytest --cov=app --cov=tools
+          --cov-report=term-missing --cov-fail-under=90

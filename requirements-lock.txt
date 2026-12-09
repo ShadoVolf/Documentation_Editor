@@ -1,0 +1,17 @@
+# Точные версии для запуска и разработки.
+# Обновляются вручную: `pip freeze` после проверки обновлений.
+fastapi==0.128.0
+uvicorn[standard]==0.44.0
+sqlalchemy==2.1.10
+pymysql==1.2.4
+cryptography==44.0.3
+httpx==0.28.1
+python-multipart==0.0.24
+
+# Разработка и контроль качества
+pytest==9.0.2
+pytest-cov==7.0.0
+ruff==0.17.6
+
+# Сборка exe (этап 6)
+pyinstaller==6.22.3

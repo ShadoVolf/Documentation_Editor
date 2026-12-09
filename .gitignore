@@ -1,0 +1,30 @@
+# Локальные настройки приложения (пароль базы, токен GitHub)
+config.ini
+
+# Файлы токенов доступа
+*.token
+token*.txt
+
+# Виртуальное окружение
+.venv/
+venv/
+env/
+
+# Каталоги сборки PyInstaller
+build/dist/
+build/build/
+dist/
+*.spec.bak
+
+# Кэши Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+coverage.xml
+
+# Служебные файлы
+.DS_Store
+Thumbs.db

@@ -1,0 +1,307 @@
+"""Конфигурация приложения: чтение и создание config.ini.
+
+Файл настройки располагается рядом с exe при собранном запуске
+или в корне проекта при запуске из исходников. Пароль базы и токен
+GitHub хранятся только в этом файле и никогда не попадают в репозиторий
+и в ответы API.
+
+Схема файла:
+
+    [server]
+    host = 127.0.0.1          # адрес, который слушает сервер
+    port = 8097               # порт (если занят — берётся следующий свободный)
+    open_browser = true       # открывать браузер после запуска
+
+    [database]
+    host = 127.0.0.1
+    port = 3306
+    name = dashboard
+    user = doceditor
+    password =
+    charset = utf8mb4
+    time_zone = SYSTEM        # часовой пояс сеанса для столбцов TIMESTAMP
+
+    [user]
+    name = Автор              # подпись статей и ревизий
+
+    [github]
+    token =
+    api_base = https://api.github.com
+    request_timeout = 20      # секунды
+
+    [changes]
+    mode = confirm            # confirm — с подтверждением, auto — блок изменений сразу
+    max_text_length = 1000    # предел длины записи для programs_changes
+
+    [limits]
+    max_image_mb = 4          # максимальный размер скриншота
+"""
+from __future__ import annotations
+
+import configparser
+import os
+import sys
+from dataclasses import dataclass, field, fields
+from pathlib import Path
+
+SECTIONS = ("server", "database", "user", "github", "changes", "limits")
+
+# Параметры, которые не возвращаются через API и не сохраняются в журнал.
+SECRET_PARAMS = frozenset({"database.password", "github.token"})
+
+TRUE_VALUES = frozenset({"1", "true", "yes", "on", "да"})
+FALSE_VALUES = frozenset({"0", "false", "no", "off", "нет"})
+
+
+class ConfigError(Exception):
+    """Ошибка в файле настройки. Сообщение содержит имя параметра."""
+
+
+@dataclass
+class Config:
+    """Значения всех параметров config.ini."""
+
+    # [server]
+    server_host: str = "127.0.0.1"
+    server_port: int = 8097
+    server_open_browser: bool = True
+
+    # [database]
+    db_host: str = "127.0.0.1"
+    db_port: int = 3306
+    db_name: str = "dashboard"
+    db_user: str = "doceditor"
+    db_password: str = ""
+    db_charset: str = "utf8mb4"
+    db_time_zone: str = "SYSTEM"
+    db_pool_size: int = 5
+
+    # [user]
+    user_name: str = "unknown"
+
+    # [github]
+    github_token: str = ""
+    github_api_base: str = "https://api.github.com"
+    github_request_timeout: int = 20
+
+    # [changes]
+    changes_mode: str = "confirm"
+    changes_max_text_length: int = 1000
+
+    # [limits]
+    limits_max_image_mb: int = 4
+
+    # где лежит файл, из которого прочитана конфигурация
+    source_path: Path | None = field(default=None, repr=False)
+
+    # ------------------------------------------------------------------
+    # Чтение и запись
+    # ------------------------------------------------------------------
+    @classmethod
+    def from_parser(cls, parser: configparser.ConfigParser, path: Path | None) -> "Config":
+        cfg = cls()
+        cfg.source_path = path
+        mapping = _field_to_param()
+        for fld in fields(cls):
+            if fld.name == "source_path":
+                continue
+            section, param = mapping[fld.name]
+            if not parser.has_section(section):
+                # Раздел отсутствует целиком — используется значение по умолчанию.
+                continue
+            raw = parser.get(section, param, fallback=None)
+            if raw is None:
+                continue
+            setattr(cfg, fld.name, _convert(fld, f"{section}.{param}", raw))
+        _validate(cfg)
+        return cfg
+
+    def to_parser(self) -> configparser.ConfigParser:
+        parser = configparser.ConfigParser()
+        mapping = _field_to_param()
+        for section in SECTIONS:
+            parser.add_section(section)
+        for fld in fields(type(self)):
+            if fld.name == "source_path":
+                continue
+            section, param = mapping[fld.name]
+            parser.set(section, param, str(getattr(self, fld.name)))
+        return parser
+
+    def to_dict(self, *, mask_secrets: bool = True) -> dict:
+        """Плоский словарь вида {"server.host": ...} для ответов API."""
+        mapping = _field_to_param()
+        result: dict[str, object] = {}
+        for fld in fields(type(self)):
+            if fld.name == "source_path":
+                continue
+            key = f"{mapping[fld.name][0]}.{mapping[fld.name][1]}"
+            value = getattr(self, fld.name)
+            if mask_secrets and key in SECRET_PARAMS:
+                value = "***" if value else ""
+            result[key] = value
+        return result
+
+
+# ----------------------------------------------------------------------
+# Расположение файла
+# ----------------------------------------------------------------------
+def get_default_config_path() -> Path:
+    """Путь к config.ini по умолчанию.
+
+    Собранный exe: каталог рядом с exe (sys.executable).
+    Запуск из исходников: корень проекта (родитель каталога app/).
+    Переменная окружения DOCUMENTATION_EDITOR_CONFIG переопределяет путь.
+    """
+    env_path = os.environ.get("DOCUMENTATION_EDITOR_CONFIG")
+    if env_path:
+        return Path(env_path)
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent / "config.ini"
+    return Path(__file__).resolve().parent.parent / "config.ini"
+
+
+# ----------------------------------------------------------------------
+# Загрузка и сохранение
+# ----------------------------------------------------------------------
+def load_config(
+    path: Path | None = None, *, create_if_missing: bool = True
+) -> tuple[Config, bool]:
+    """Прочитать config.ini. Возвращает (конфигурация, файл_создан).
+
+    Если файла нет и create_if_missing — создаёт файл со значениями
+    по умолчанию. При ошибке значения параметра поднимает ConfigError
+    с именем параметра в сообщении.
+    """
+    if path is None:
+        path = get_default_config_path()
+    path = Path(path)
+    created = False
+    if not path.exists():
+        if not create_if_missing:
+            raise ConfigError(
+                f"Файл настройки не найден: {path}. "
+                "Скопируйте config.example.ini в config.ini и заполните его."
+            )
+        cfg = Config(source_path=None)
+        save_config(path, cfg)
+        created = True
+        cfg.source_path = path
+        return cfg, created
+    parser = configparser.ConfigParser(interpolation=None)
+    try:
+        read = parser.read(path, encoding="utf-8")
+    except configparser.Error as exc:
+        raise ConfigError(f"Не удалось прочитать файл настройки {path}: {exc}") from exc
+    except UnicodeDecodeError as exc:
+        raise ConfigError(
+            f"Файл настройки {path} не является текстом UTF-8: {exc}. "
+            "Пересохраните файл в кодировке UTF-8."
+        ) from exc
+    if not read:
+        raise ConfigError(f"Не удалось прочитать файл настройки {path}")
+    cfg = Config.from_parser(parser, path)
+    return cfg, created
+
+
+def save_config(path: Path | None, cfg: Config) -> None:
+    """Записать конфигурацию в файл (используется и при первом запуске)."""
+    if path is None:
+        path = cfg.source_path or get_default_config_path()
+    path = Path(path)
+    parser = cfg.to_parser()
+    with open(path, "w", encoding="utf-8") as fh:
+        parser.write(fh)
+
+
+# ----------------------------------------------------------------------
+# Преобразование значений и проверка
+# ----------------------------------------------------------------------
+def _field_to_param() -> dict[str, tuple[str, str]]:
+    """Соответствие "имя поля" -> ("раздел", "параметр")."""
+    return {
+        "server_host": ("server", "host"),
+        "server_port": ("server", "port"),
+        "server_open_browser": ("server", "open_browser"),
+        "db_host": ("database", "host"),
+        "db_port": ("database", "port"),
+        "db_name": ("database", "name"),
+        "db_user": ("database", "user"),
+        "db_password": ("database", "password"),
+        "db_charset": ("database", "charset"),
+        "db_time_zone": ("database", "time_zone"),
+        "db_pool_size": ("database", "pool_size"),
+        "user_name": ("user", "name"),
+        "github_token": ("github", "token"),
+        "github_api_base": ("github", "api_base"),
+        "github_request_timeout": ("github", "request_timeout"),
+        "changes_mode": ("changes", "mode"),
+        "changes_max_text_length": ("changes", "max_text_length"),
+        "limits_max_image_mb": ("limits", "max_image_mb"),
+    }
+
+
+def _convert(fld, key: str, raw: str):
+    """Привести строку из файла к типу поля и сообщить об ошибке с именем параметра."""
+    annotation = fld.type
+    if annotation == "bool":
+        low = raw.strip().lower()
+        if low in TRUE_VALUES:
+            return True
+        if low in FALSE_VALUES:
+            return False
+        raise ConfigError(
+            f"Параметр {key}: ожидается true/false (или да/нет), получено {raw!r}"
+        )
+    if annotation == "int":
+        try:
+            return int(raw.strip())
+        except ValueError:
+            raise ConfigError(
+                f"Параметр {key}: ожидается целое число, получено {raw!r}"
+            ) from None
+    return raw
+
+
+def _validate(cfg: Config) -> None:
+    validate_config(cfg)
+
+
+def validate_config(cfg: Config) -> None:
+    """Проверить значения конфигурации; поднимает ConfigError с именем параметра."""
+    _check_int_range("server.port", cfg.server_port, 1, 65535)
+    _check_int_range("database.port", cfg.db_port, 1, 65535)
+    _check_int_range("database.pool_size", cfg.db_pool_size, 1, 50)
+    _check_int_range("github.request_timeout", cfg.github_request_timeout, 1, 600)
+    _check_int_range("changes.max_text_length", cfg.changes_max_text_length, 1, 65535)
+    _check_int_range("limits.max_image_mb", cfg.limits_max_image_mb, 1, 1024)
+    if not cfg.server_host:
+        raise ConfigError("Параметр server.host: адрес не может быть пустым")
+    if not cfg.db_host:
+        raise ConfigError("Параметр database.host: адрес сервера не может быть пустым")
+    if not cfg.db_name:
+        raise ConfigError("Параметр database.name: имя базы не может быть пустым")
+    if not cfg.db_user:
+        raise ConfigError("Параметр database.user: имя пользователя не может быть пустым")
+    if cfg.db_charset != "utf8mb4":
+        raise ConfigError(
+            "Параметр database.charset: приложение работает только с utf8mb4, "
+            f"получено {cfg.db_charset!r}"
+        )
+    if cfg.changes_mode not in ("confirm", "auto"):
+        raise ConfigError(
+            "Параметр changes.mode: допустимы значения confirm или auto, "
+            f"получено {cfg.changes_mode!r}"
+        )
+    if not cfg.github_api_base.startswith(("http://", "https://")):
+        raise ConfigError(
+            f"Параметр github.api_base: должен начинаться с http:// или https://, "
+            f"получено {cfg.github_api_base!r}"
+        )
+
+
+def _check_int_range(key: str, value: int, low: int, high: int) -> None:
+    if not low <= value <= high:
+        raise ConfigError(
+            f"Параметр {key}: ожидается число от {low} до {high}, получено {value}"
+        )

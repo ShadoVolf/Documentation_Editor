@@ -43,6 +43,7 @@ known-first-party = ["app", "tools"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
+pythonpath = ["."]
 markers = [
     "no_db: модульный тест, выполняется без подключения к базе",
 ]

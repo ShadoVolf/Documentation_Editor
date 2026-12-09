@@ -12,12 +12,11 @@ from app.config import Config, ConfigError
 from app.server import create_app
 from tools import db_audit
 
-pytestmark = pytest.mark.no_db
-
 
 # ----------------------------------------------------------------------
 # API настроек: сбой пересоздания соединения
 # ----------------------------------------------------------------------
+@pytest.mark.no_db
 class TestResetEngineFailure:
     def test_save_reports_database_error(self, tmp_path: Path, monkeypatch):
         from app.config import load_config
@@ -39,6 +38,7 @@ class TestResetEngineFailure:
 # ----------------------------------------------------------------------
 # config.py: файл-пустышка и пустой результат чтения
 # ----------------------------------------------------------------------
+@pytest.mark.no_db
 class TestConfigReader:
     def test_empty_file_is_valid(self, tmp_path: Path):
         from app.config import load_config
@@ -61,6 +61,7 @@ class TestConfigReader:
 # db_audit: ветки отчёта и отказа в правах
 # ----------------------------------------------------------------------
 class TestAuditBranches:
+    @pytest.mark.no_db
     def test_report_with_grants_error_and_long_sample(self):
         cfg = Config(db_name="db", db_user="u", db_host="h", db_port=1)
         results = {

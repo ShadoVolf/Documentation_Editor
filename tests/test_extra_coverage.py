@@ -5,7 +5,9 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from pymysql.err import OperationalError as PyMySQLOperationalError
 from sqlalchemy import text
+from sqlalchemy.exc import OperationalError as SAOperationalError
 
 from app import db as app_db
 from app.config import Config, ConfigError
@@ -136,6 +138,94 @@ class TestAuditGrantsDenied:
             from tools.db_init import run_init
 
             run_init(make_test_config())
+
+
+# ----------------------------------------------------------------------
+# db_audit: ветки на fake-движке (символ вне cp1251, отказ SHOW GRANTS)
+# ----------------------------------------------------------------------
+class _FakeResult:
+    def __init__(self, rows):
+        self._rows = rows
+
+    def mappings(self):
+        return self
+
+    def all(self):
+        return self._rows
+
+
+class _FakeEngine:
+    """Заглушка движка: только методы, которые использует db_audit."""
+
+    def __init__(self, conn):
+        self._conn = conn
+
+    def connect(self):
+        return self._conn
+
+
+class TestAuditFakeEngines:
+    @pytest.mark.no_db
+    def test_cyrillic_value_outside_cp1251_not_counted(self):
+        """Значение, которое нельзя закодировать в cp1251, попадает в список,
+        но не учитывается как «без искажений»."""
+
+        class _Conn:
+            DATA = {
+                "SELECT `ID`, `Name` FROM `programs_type`": [{"ID": 1, "Name": "Программа"}],
+                "SELECT `ID`, `Note` FROM `programs_type`": [],
+                "FROM `programs_changes`": [{"ID": 7, "Text": "Текст с эмодзи 🙂"}],
+            }
+
+            def execute(self, stmt, params=None):
+                sql = str(stmt)
+                if sql.startswith("SET NAMES"):
+                    return None
+                for key, rows in self.DATA.items():
+                    if key in sql:
+                        return _FakeResult(rows)
+                raise AssertionError(f"неожиданный запрос: {sql}")
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+        result = db_audit.audit_cyrillic(_FakeEngine(_Conn()))
+        assert result["programs_type_name_cp1251_ok"] == 1
+        assert result["programs_type_note_cp1251_ok"] == 0
+        # Эмодзи не входит в cp1251: в списке есть, в счётчик «без искажений» — нет.
+        assert result["programs_changes_text"] == [{"ID": 7, "value": "Текст с эмодзи 🙂"}]
+        assert result["programs_changes_text_cp1251_ok"] == 0
+
+    @pytest.mark.no_db
+    def test_grants_show_grants_error_recorded(self):
+        """Сбой SHOW GRANTS фиксируется в отчёте, остальной аудит продолжается."""
+
+        class _Conn:
+            def execute(self, stmt, params=None):
+                if "SHOW GRANTS" in str(stmt):
+                    raise SAOperationalError(
+                        "SHOW GRANTS", {}, PyMySQLOperationalError(1227, "Access denied")
+                    )
+                return _FakeResult([])
+
+            def commit(self):
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+        report = db_audit.audit_grants(_FakeEngine(_Conn()))
+        assert report["grants"] == []
+        assert report["grants_error"]
+        assert report["can_create_tables"] is True
+        assert report["create_error"] == ""
+        assert report["can_read_programs_changes"] is True
 
 
 # ----------------------------------------------------------------------

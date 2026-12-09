@@ -100,7 +100,9 @@ def test_new_tables_engine_and_charset(prepared_schema):
     with prepared_schema.connect() as conn:
         rows = conn.execute(
             text(
-                "SELECT `table_name`, `engine`, `table_collation` "
+                # Алиасы нужны, потому что MySQL 8 отдаёт имена колонок
+                # information_schema в верхнем регистре, MariaDB — в нижнем.
+                "SELECT TABLE_NAME AS table_name, ENGINE AS engine, TABLE_COLLATION AS table_collation "
                 "FROM information_schema.tables WHERE table_schema = DATABASE()"
             )
         ).mappings().all()
@@ -115,9 +117,9 @@ def test_existing_programs_tables_untouched(prepared_schema):
     with prepared_schema.connect() as conn:
         rows = conn.execute(
             text(
-                "SELECT `table_name`, `engine`, `table_collation` "
+                "SELECT TABLE_NAME AS table_name, ENGINE AS engine, TABLE_COLLATION AS table_collation "
                 "FROM information_schema.tables "
-                "WHERE table_schema = DATABASE() AND table_name IN ('programs_type', 'programs_changes')"
+                "WHERE table_schema = DATABASE() AND TABLE_NAME IN ('programs_type', 'programs_changes')"
             )
         ).mappings().all()
     assert len(rows) == 2

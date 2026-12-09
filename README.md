@@ -71,7 +71,7 @@ pytest -m no_db
 ruff check .
 ```
 
-Текущее покрытие кода `app/` и `tools/` — **99,4 %**, 157 тестов. В CI (`.github/workflows/tests.yml`) ruff и pytest с покрытием выполняются на каждой ветке на MySQL 8.
+Текущее покрытие кода `app/` и `tools/` — **100 %**, 161 тест (модульные, интеграционные на реальной СУБД и сквозные проверки `tools/db_init.py` / `tools/db_audit.py` запуском отдельным процессом). Тесты совместимы с MySQL 8.0 и MariaDB (имена колонок `information_schema` запрашиваются через алиасы). В CI (`.github/workflows/tests.yml`) ruff и pytest с покрытием выполняются на каждой ветке на MySQL 8.
 
 ## Сборка exe
 

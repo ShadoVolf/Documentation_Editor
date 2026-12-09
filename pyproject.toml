@@ -60,3 +60,8 @@ omit = [
 [tool.coverage.report]
 show_missing = true
 precision = 1
+# Точка входа `if __name__ == "__main__"` не выполняется при импорте;
+# она проверяется сквозными тестами subprocess в tests/test_cli_e2e.py.
+exclude_also = [
+    'if __name__ == "__main__":',
+]

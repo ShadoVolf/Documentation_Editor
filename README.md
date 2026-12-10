@@ -40,14 +40,14 @@ python tools/db_init.py
 │   ├── config.py                  чтение и создание config.ini, проверка значений
 │   ├── db.py                      соединение с MySQL, кодировки, обёртки запросов
 │   ├── server.py                  приложение FastAPI, статические файлы, /api/health
-│   ├── api/                       обработчики HTTP-запросов (settings — этап 1)
-│   └── services/                  логика без HTTP (этапы 2–5)
+│   ├── api/                       обработчики HTTP-запросов (settings, programs, docs, revisions, images)
+│   └── services/                  логика без HTTP: ревизии, сравнение блоков (этапы 2–5)
 ├── web/                           интерфейс: статические файлы
 │   ├── index.html, css/, js/
 │   └── vendor/                    локальные копии markdown-it, DOMPurify
 ├── sql/                           001_init.sql — новые таблицы; 002 — тестовая схема существующих
 ├── tests/                         тесты pytest (+ данные примеров change-format)
-├── tools/                         db_init.py, db_audit.py
+├── tools/                         db_init.py, db_audit.py, import_seed_docs.py
 ├── build/DocumentationEditor.spec спецификация PyInstaller
 ├── docs/                          руководства и результаты аудитов
 ├── config.example.ini

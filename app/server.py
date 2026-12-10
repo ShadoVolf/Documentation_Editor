@@ -19,10 +19,13 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from app import __version__
+from app.api import docs as docs_api
+from app.api import images as images_api
 from app.api import programs as programs_api
+from app.api import revisions as revisions_api
 from app.api import settings as settings_api
 from app.config import Config
-from app.db import DatabaseError, check_connection
+from app.db import DatabaseError, check_connection, fetchone
 
 ALLOWED_HOSTS = frozenset({"127.0.0.1", "localhost", "[::1]", "::1"})
 MUTATING_METHODS = frozenset({"POST", "PUT", "DELETE", "PATCH"})
@@ -43,6 +46,31 @@ def web_dir() -> Path:
 
 def _error_response(status: int, message: str) -> JSONResponse:
     return JSONResponse(status_code=status, content={"detail": message})
+
+
+def _check_image_limit(cfg: Config) -> None:
+    """Предупреждение, если лимит загрузки больше @@max_allowed_packet.
+
+    Изображение крупнее пакета сервера не запишется в LONGBLOB целиком;
+    предупреждение печатается в журнал при запуске сервера. База может
+    быть ещё недоступна — тогда проверка пропускается без шума.
+    """
+    import logging
+
+    try:
+        row = fetchone("SELECT @@max_allowed_packet AS packet")
+    except DatabaseError:
+        return
+    if row is None or not row.get("packet"):
+        return
+    limit = cfg.limits_max_image_mb * 1024 * 1024
+    if limit > row["packet"]:
+        logging.getLogger("uvicorn.error").warning(
+            "Лимит загрузки изображений %d байт больше max_allowed_packet %d байт: "
+            "крупные скриншоты не сохранятся. Уменьшите limits.max_image_mb.",
+            limit,
+            row["packet"],
+        )
 
 
 async def _security_middleware(request: Request, call_next):
@@ -108,6 +136,19 @@ def create_app(cfg: Config | None = None) -> FastAPI:
 
     # API программ (шаг 2.1): список из programs_type и карточка программы.
     app.include_router(programs_api.router)
+
+    # API статей (шаги 2.2, 2.4): чтение для дерева, карточка, запись.
+    app.include_router(docs_api.router)
+
+    # API ревизий (шаг 2.3): список, текст, сравнение, восстановление.
+    app.include_router(revisions_api.router)
+
+    # API изображений (шаг 2.5): список, файл, загрузка, удаление.
+    app.include_router(images_api.router)
+
+    # Лимит загрузки сверяется с max_allowed_packet при запуске (шаг 2.5):
+    # изображение больше пакета сервера не сохранится целиком.
+    app.add_event_handler("startup", lambda: _check_image_limit(cfg))
 
     static_root = web_dir()
     if static_root.exists():

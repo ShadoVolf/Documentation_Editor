@@ -94,13 +94,17 @@ class TestProgramsList:
         assert response.json()[0]["DocCount"] == 0
 
     def test_cyrillic_names_and_notes(self, client, prepared_schema):
+        # Имя не длиннее 30 символов: столбец Name в рабочей базе — CHAR(30),
+        # более длинное значение сервер строгого режима отклоняет (ошибка 1406).
+        # В Note только символы cp1251: тире U+2212 в этой кодировке нет,
+        # поэтому длинное тире U+2013 (раздел 7.5 плана).
         (program_id,) = seed_programs(
             prepared_schema,
-            [{"name": "Редактор температурных интервалов", "file": None, "note": "Температурные точки «−30…60»"}],
+            [{"name": "Редактор температурных точек", "file": None, "note": "Температурные точки «–30…60»"}],
         )
         data = client.get("/api/programs").json()[0]
-        assert data["Name"] == "Редактор температурных интервалов"
-        assert data["Note"] == "Температурные точки «−30…60»"
+        assert data["Name"] == "Редактор температурных точек"
+        assert data["Note"] == "Температурные точки «–30…60»"
         assert data["ID"] == program_id
 
     @pytest.mark.parametrize("raw_name", ["", None, "   "])

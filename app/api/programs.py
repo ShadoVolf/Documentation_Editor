@@ -20,7 +20,14 @@ from app.db import fetchall, fetchone
 router = APIRouter(prefix="/api/programs", tags=["programs"])
 
 # Имя для показа: пустое или NULL заменяется на «Программа №ID».
-_DISPLAY_NAME = "COALESCE(NULLIF(TRIM(p.`Name`), ''), CONCAT('Программа №', p.`ID`))"
+# Литерал переводится в cp1251 (кодировку programs_type): MariaDB
+# отклоняет COALESCE со строками cp1251 и utf8mb4 разом («Illegal mix
+# of collations»), MySQL 8 допускает — перевод делает запрос одинаковым
+# для обеих СУБД. Результат сервер сам отдаёт в utf8mb4 соединения.
+_DISPLAY_NAME = (
+    "COALESCE(NULLIF(TRIM(p.`Name`), ''), "
+    "CONVERT(CONCAT('Программа №', p.`ID`) USING cp1251))"
+)
 
 # Счётчики статей и записей истории по каждой программе.
 _COUNTS_SQL = """

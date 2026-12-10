@@ -19,6 +19,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from app import __version__
+from app.api import programs as programs_api
 from app.api import settings as settings_api
 from app.config import Config
 from app.db import DatabaseError, check_connection
@@ -104,6 +105,9 @@ def create_app(cfg: Config | None = None) -> FastAPI:
 
     # API настроек (шаг 1.2): чтение и сохранение config.ini.
     app.include_router(settings_api.router)
+
+    # API программ (шаг 2.1): список из programs_type и карточка программы.
+    app.include_router(programs_api.router)
 
     static_root = web_dir()
     if static_root.exists():

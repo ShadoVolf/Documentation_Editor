@@ -1,0 +1,71 @@
+// dom.js — компактный конструктор элементов.
+//
+// el("button", {class: "btn", type: "button", onClick: fn}, ["Текст"])
+// создаёт элемент, расставляет атрибуты и добавляет потомков.
+
+export function el(tag, attrs = {}, children = []) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(attrs)) {
+    if (value === undefined || value === null) continue;
+    if (key === "class") node.className = value;
+    else if (key === "text") node.textContent = value;
+    else if (key.startsWith("on") && typeof value === "function") {
+      node.addEventListener(key.slice(2).toLowerCase(), value);
+    } else if (key === "dataset") Object.assign(node.dataset, value);
+    else node.setAttribute(key, value);
+  }
+  for (const child of [children].flat()) {
+    if (child === null || child === undefined) continue;
+    node.append(child);
+  }
+  return node;
+}
+
+/** Панель диалога: каркас «шапка — тело — подвал». */
+export function dialog(title, { onClose } = {}) {
+  const backdrop = el("div", { class: "dialog-backdrop" });
+  const box = el("div", { class: "dialog", role: "dialog", "aria-modal": "true" });
+  const header = el("div", { class: "dialog__header" }, [
+    el("h2", { text: title }),
+    el("button", { class: "btn btn--ghost", type: "button", text: "✕", onClick: onClose }),
+  ]);
+  const body = el("div", { class: "dialog__body" });
+  const footer = el("div", { class: "dialog__footer" });
+  box.append(header, body, footer);
+  backdrop.appendChild(box);
+  return { backdrop, box, body, footer };
+}
+
+/** Спросить подтверждение (обещание, true — «да»). */
+export function confirmBox(message, { title = "Подтверждение", yes = "Да", no = "Отмена" } = {}) {
+  return new Promise((resolve) => {
+    const { backdrop, body, footer } = dialog(title, { onClose: close });
+    body.appendChild(el("p", { text: message }));
+    const yesButton = el("button", {
+      class: "btn btn--primary", type: "button", text: yes, onClick: () => finish(true),
+    });
+    const noButton = el("button", { type: "button", text: no, onClick: () => finish(false) });
+    footer.append(yesButton, noButton);
+
+    function close() { finish(false); }
+    function finish(value) {
+      backdrop.remove();
+      resolve(value);
+    }
+    document.body.appendChild(backdrop);
+    yesButton.focus();
+  });
+}
+
+/** Вставить текст в textarea в позицию курсора; если курсор недоступен — в конец. */
+export function insertAtCursor(textarea, text) {
+  const position = typeof textarea.selectionStart === "number"
+    ? textarea.selectionStart
+    : textarea.value.length;
+  const end = typeof textarea.selectionEnd === "number"
+    ? textarea.selectionEnd
+    : textarea.value.length;
+  textarea.setRangeText(text, position, end, "end");
+  textarea.focus();
+  textarea.dispatchEvent(new Event("input", { bubbles: true }));
+}

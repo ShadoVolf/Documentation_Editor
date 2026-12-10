@@ -1,0 +1,94 @@
+// api.js — обращение к API сервера.
+// Все запросы, изменяющие данные, отправляются с заголовком
+// X-Requested-With (требование защиты сервера). Ошибки приходят
+// в виде {detail: "сообщение на русском"} и показываются пользователю.
+
+const XRW = { "X-Requested-With": "XMLHttpRequest" };
+
+/** Запрос JSON с обработкой ошибок. Бросает ApiError с сообщением. */
+async function request(method, url, { body, params, raw } = {}) {
+  let target = url;
+  if (params) {
+    const query = new URLSearchParams();
+    for (const [key, value] of Object.entries(params)) {
+      if (value !== undefined && value !== null) query.set(key, value);
+    }
+    const suffix = query.toString();
+    if (suffix) target += (url.includes("?") ? "&" : "?") + suffix;
+  }
+  const options = { method, headers: { ...XRW } };
+  if (body !== undefined) {
+    options.headers["Content-Type"] = "application/json";
+    options.body = JSON.stringify(body);
+  }
+  const response = await fetch(target, options);
+  if (raw) return response;
+  if (!response.ok) {
+    let detail = `Сервер ответил ${response.status}`;
+    let field, conflict;
+    try {
+      const data = await response.json();
+      if (data && data.detail) detail = data.detail;
+      field = data && data.field;
+      conflict = data && data.conflict;
+    } catch { /* ответ без тела JSON */ }
+    const error = new ApiError(detail, response.status);
+    error.field = field;
+    error.conflict = conflict;
+    throw error;
+  }
+  if (response.status === 204) return null;
+  return response.json();
+}
+
+export class ApiError extends Error {
+  constructor(message, status) {
+    super(message);
+    this.status = status;
+  }
+}
+
+export const api = {
+  get: (url, params) => request("GET", url, { params }),
+  post: (url, body) => request("POST", url, { body }),
+  put: (url, body) => request("PUT", url, { body }),
+  delete: (url) => request("DELETE", url),
+
+  health: () => request("GET", "/api/health"),
+  programs: () => request("GET", "/api/programs"),
+
+  docs: ({ programId, kind, q } = {}) =>
+    request("GET", "/api/docs", { params: { program_id: programId, kind, q } }),
+  doc: (id) => request("GET", `/api/docs/${id}`),
+  createDoc: (payload) => request("POST", "/api/docs", { body: payload }),
+  updateDoc: (id, payload) => request("PUT", `/api/docs/${id}`, { body: payload }),
+  deleteDoc: (id) => request("DELETE", `/api/docs/${id}`),
+
+  revisions: (docId) => request("GET", `/api/docs/${docId}/revisions`),
+  revision: (revId) => request("GET", `/api/revisions/${revId}`),
+  diff: (docId, fromRev, toRev) =>
+    request("GET", `/api/docs/${docId}/diff`, { params: { from_rev: fromRev, to_rev: toRev } }),
+  restore: (revId) => request("POST", `/api/revisions/${revId}/restore`, { body: {} }),
+
+  images: (docId) => request("GET", `/api/docs/${docId}/images`),
+  imageUrl: (docId, placeholder) => `/api/docs/${docId}/images/${encodeURIComponent(placeholder)}`,
+  uploadImage: (docId, file, placeholder) => {
+    const form = new FormData();
+    form.append("file", file, file.name);
+    if (placeholder) form.append("placeholder", placeholder);
+    return fetch(`/api/docs/${docId}/images`, { method: "POST", headers: XRW, body: form })
+      .then(async (response) => {
+        if (!response.ok) {
+          let detail = `Сервер ответил ${response.status}`;
+          try {
+            const data = await response.json();
+            if (data && data.detail) detail = data.detail;
+          } catch { /* пустое тело */ }
+          throw new ApiError(detail, response.status);
+        }
+        return response.json();
+      });
+  },
+  deleteImage: (docId, placeholder) =>
+    request("DELETE", `/api/docs/${docId}/images/${encodeURIComponent(placeholder)}`),
+};

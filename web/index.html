@@ -7,44 +7,60 @@
   <link rel="stylesheet" href="/css/app.css">
 </head>
 <body>
+  <!-- Панель инструментов (раздел 5.1 плана). -->
   <header class="toolbar">
     <h1>Документация</h1>
-    <div class="toolbar__row">
-      <label class="toolbar__field">
-        Программа:
-        <select id="program-select" disabled>
-          <option>Каркас ещё не подключён к базе (этап 2)</option>
-        </select>
-      </label>
-      <span class="toolbar__hint">Шаг 1.5 — сервер и статические файлы</span>
+    <div class="toolbar__rows">
+      <span class="toolbar__field">Программа:</span>
+      <div class="program-picker" id="program-picker">
+        <button type="button" class="program-picker__button" id="program-button"
+                aria-haspopup="listbox" aria-expanded="false">
+          <span id="program-name">Загрузка…</span>
+        </button>
+        <div class="program-picker__panel" role="listbox" id="program-panel">
+          <input type="text" class="program-picker__search" id="program-search"
+                 placeholder="Поиск программы" autocomplete="off">
+          <div id="program-options"></div>
+        </div>
+      </div>
+
+      <span class="toolbar__field">Вид документации:</span>
+      <div class="kind-switch" id="kind-switch">
+        <label><input type="radio" name="kind" value="tech"><span>Техническая</span></label>
+        <label><input type="radio" name="kind" value="user" checked><span>Пользовательская</span></label>
+      </div>
+
+      <div class="toolbar__search">
+        <input type="text" id="search-input" placeholder="Поиск по документации"
+               autocomplete="off">
+        <button type="button" class="btn" id="refresh-button" title="Обновить дерево">Обновить</button>
+      </div>
+
+      <button type="button" class="btn" id="edit-button" title="Редактировать статью">Редактировать</button>
+      <button type="button" class="btn btn--primary" id="new-button" title="Создать статью">Новая</button>
+      <button type="button" class="btn btn--ghost" id="history-button" title="История статьи">История…</button>
     </div>
   </header>
 
-  <main class="layout">
-    <section class="card card--wide">
-      <h2>Состояние приложения</h2>
-      <dl id="health" class="health">
-        <div class="health__row"><dt>Версия</dt><dd id="health-version">—</dd></div>
-        <div class="health__row"><dt>База данных</dt><dd id="health-database">проверяется…</dd></div>
-        <div class="health__row"><dt>Версия MySQL</dt><dd id="health-mysql">—</dd></div>
-        <div class="health__row"><dt>Пользователь</dt><dd id="health-user">—</dd></div>
-      </dl>
-      <p class="health__hint" id="health-error"></p>
-    </section>
+  <!-- Строка состояния. -->
+  <footer class="statusbar">
+    <span id="doc-count">Статей: —</span>
+    <span class="spacer"></span>
+    <span id="db-state"></span>
+    <span class="error" id="status-error"></span>
+  </footer>
 
-    <section class="card card--wide">
-      <h2>Что уже работает</h2>
-      <ul class="list">
-        <li>Сервер FastAPI на 127.0.0.1, свободный порт от 8097.</li>
-        <li>Защита: только запросы с этого компьютера, для изменений — заголовок X-Requested-With.</li>
-        <li>Чтение и сохранение config.ini (раздел «Настройки» ниже).</li>
-        <li>Таблицы приложения создаются скриптом <code>tools/db_init.py</code>.</li>
-      </ul>
-      <p class="health__hint">Дерево статей, редактор и импорт из GitHub появятся на этапах 2–5 по плану разработки (plan.md).</p>
-    </section>
-  </main>
+  <!-- Дерево разделов слева (320 px), область просмотра справа. -->
+  <div class="layout">
+    <nav class="tree-pane" id="tree-pane" aria-label="Разделы документации"></nav>
+    <main class="view-pane" id="view-pane"></main>
+  </div>
 
-  <footer class="statusbar">Статей: — &nbsp;·&nbsp; Documentation Editor</footer>
+  <button type="button" class="tree-toggle" id="tree-toggle" aria-label="Показать разделы">☰</button>
+
+  <!-- Диалоги (редактор, история, конфликт) создаются модулями. -->
+  <script src="/vendor/markdown-it.min.js"></script>
+  <script src="/vendor/purify.min.js"></script>
   <script type="module" src="/js/app.js"></script>
 </body>
 </html>

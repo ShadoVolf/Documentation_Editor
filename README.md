@@ -95,7 +95,7 @@ pyinstaller build/DocumentationEditor.spec --noconfirm
 
 Сборка выполняется и автоматически (workflow `build` на `windows-latest`): каждая сборка пробует собранный exe на бегуне (сервер отвечает на `/api/health`, остановка по Enter), фиксирует размер exe и время запуска в `build-info.txt` и публикует архив `DocumentationEditor-windows.zip` в артефактах; при создании тега `v…` архив прикрепляется к релизу.
 
-Размер exe и время запуска до первого ответа `/api/health` измеряются каждой сборкой (workflow `build`) и пишутся в `build-info.txt` внутри архива; значения текущей сборки — в `build-info.txt` артефакта. Инструкция по установке и протокол проверки на чистой машине — [docs/admin-guide.md](docs/admin-guide.md), раздел «Установка из exe».
+Размер exe и время запуска до первого ответа `/api/health` измеряются каждой сборкой (workflow `build`) и пишутся в `build-info.txt` внутри архива. Измерено в сборке CI (Windows Server 2022, PyInstaller 6.22.3, Python 3.12): размер exe — 27,1 МБ, время запуска — 11,5 с (сборка PR #63, 11.12.2026). Инструкция по установке и протокол проверки на чистой машине — [docs/admin-guide.md](docs/admin-guide.md), раздел «Установка из exe».
 
 ## Аудиты этапа 0
 

@@ -11,10 +11,13 @@ import { openChangesPanel, openDraftsDialog } from "./changes.js";
 import { el } from "./dom.js";
 import { openEditor } from "./editor.js";
 import { openHistory } from "./history.js";
+import { openExport } from "./export.js";
+import { openPublish } from "./publish.js";
 import { openSettings } from "./settings.js";
 import { openSetupWizard } from "./setup.js";
 import { openSourcesPanel } from "./sources.js";
 import { renderTree } from "./tree.js";
+import { openUsers } from "./users.js";
 import { renderArticle, renderEmpty } from "./viewer.js";
 
 const state = {
@@ -24,6 +27,8 @@ const state = {
   query: "",
   docs: [],
   card: null,        // открытая статья
+  user: null,        // вошедший пользователь (шаг 9.1); null — локальный режим
+  admin: true,       // права администратора: настройки, подключение, пользователи
 };
 
 const elements = {
@@ -39,11 +44,16 @@ const elements = {
   editButton: document.getElementById("edit-button"),
   newButton: document.getElementById("new-button"),
   historyButton: document.getElementById("history-button"),
+  exportButton: document.getElementById("export-button"),
   sourcesButton: document.getElementById("sources-button"),
+  publishButton: document.getElementById("publish-button"),
   changesButton: document.getElementById("changes-button"),
   changesBadge: document.getElementById("changes-badge"),
   settingsButton: document.getElementById("settings-button"),
   docCount: document.getElementById("doc-count"),
+  currentUser: document.getElementById("current-user"),
+  usersButton: document.getElementById("users-button"),
+  logoutButton: document.getElementById("logout-button"),
   dbState: document.getElementById("db-state"),
   setupButton: document.getElementById("setup-button"),
   statusError: document.getElementById("status-error"),
@@ -358,6 +368,27 @@ elements.newButton.addEventListener("click", () => {
   });
 });
 
+elements.publishButton.addEventListener("click", async () => {
+  if (!state.card) return;
+  try {
+    await openPublish({ card: state.card });
+  } catch (error) {
+    showStatusError(error.message);
+  }
+});
+
+elements.exportButton.addEventListener("click", () => {
+  // Экспорт (шаг 9.2): статья или документация программы в Word, PDF
+  // и статический сайт. Без выбранной программы доступна только статья.
+  openExport({
+    docId: state.card ? state.card.ID : null,
+    docTitle: state.card ? state.card.Title : null,
+    programId: state.programId,
+    kind: state.kind,
+    kindTitle: state.kind === "tech" ? "техническая" : "пользовательская",
+  });
+});
+
 elements.historyButton.addEventListener("click", () => {
   if (!state.card) return;
   openHistory({
@@ -430,6 +461,47 @@ elements.treeToggle.addEventListener("click", () => {
 });
 
 // ----------------------------------------------------------------------
+// Вход по паролю (шаг 9.1)
+// ----------------------------------------------------------------------
+/** Кто вошёл и что ему доступно (ответ GET /api/auth/me). Возвращает false,
+ *  когда без действующего сеанса нужно уйти на страницу входа. */
+function applySession(me) {
+  if (me.required && !me.user) {
+    location.replace(`/login.html${location.hash}`);
+    return false;
+  }
+  state.user = me.user;
+  state.admin = !me.user || me.user.Role === "admin";
+  if (me.user) {
+    elements.currentUser.textContent = me.user.Name || me.user.Login;
+    elements.currentUser.hidden = false;
+    elements.logoutButton.hidden = false;
+  }
+  // Настройки, подключение к базе и управление пользователями — только
+  // администратору. В локальном режиме (вход выключен) они открыты всем.
+  elements.settingsButton.hidden = !state.admin;
+  elements.usersButton.hidden = !state.admin;
+  return true;
+}
+
+// Диалог «Пользователи…»: управление входом (администратор).
+elements.usersButton.addEventListener("click", () => {
+  openUsers();
+});
+
+// Выход: сеанс удаляется на сервере, открывается страница входа.
+elements.logoutButton.addEventListener("click", async () => {
+  try {
+    await api.logout();
+  } catch (error) {
+    // Сеанс не завершён (например, база недоступна) — остаёмся в приложении.
+    showStatusError(error.message);
+    return;
+  }
+  location.replace("/login.html");
+});
+
+// ----------------------------------------------------------------------
 // Запуск
 // ----------------------------------------------------------------------
 async function boot() {
@@ -443,12 +515,19 @@ async function boot() {
       : "База: недоступна";
   } catch { /* состояние базы не критично для загрузки */ }
 
+  // Вход по паролю (шаг 9.1): без действующего сеанса открывается страница
+  // входа. Если сервер не ответил, права неизвестны — их проверит сам
+  // сервер в каждом запросе, а ошибки видны в строке состояния.
+  try {
+    if (!applySession(await api.me())) return;
+  } catch { /* права каждого запроса проверяет сервер */ }
+
   // Мастер подключения (шаг 6.2): при недоступной базе открывается
   // обязательно и закрывает интерфейс; через #setup (адрес, который
   // печатает main.py при первом запуске) — поверх работающего приложения.
-  const wantsWizard = new URLSearchParams(location.hash.slice(1)).has("setup");
-  if (!dbOk) elements.setupButton.hidden = false;
-  if (!dbOk || wantsWizard) {
+  const wantsWizard = state.admin && new URLSearchParams(location.hash.slice(1)).has("setup");
+  if (!dbOk && state.admin) elements.setupButton.hidden = false;
+  if (state.admin && (!dbOk || wantsWizard)) {
     openSetupWizard({ mandatory: !dbOk });
     if (!dbOk) return; // без базы документация не загрузится
   }
@@ -472,7 +551,7 @@ boot();
 // Повторное открытие мастера без перезагрузки страницы: пользователь
 // дописал #setup в адрес работающего приложения (шаг 6.2).
 window.addEventListener("hashchange", () => {
-  if (new URLSearchParams(location.hash.slice(1)).has("setup")) {
+  if (state.admin && new URLSearchParams(location.hash.slice(1)).has("setup")) {
     openSetupWizard({ mandatory: false });
   }
 });

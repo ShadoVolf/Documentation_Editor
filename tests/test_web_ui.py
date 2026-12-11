@@ -16,12 +16,42 @@ from app.server import create_app, web_dir
 pytestmark = pytest.mark.no_db
 
 # Модули интерфейса (шаг 3.1: ES-модули без сборки; шаг 4.6: изменения,
-# настройки; шаг 5.1–5.5: источники и импорт из GitHub).
+# настройки; шаг 5.1–5.5: источники и импорт из GitHub; шаг 9.1: вход
+# по паролю и пользователи).
 JS_MODULES = (
     "api.js", "app.js", "changes.js", "conflict.js", "dom.js", "editor.js",
-    "history.js", "images-block.js", "markup.js", "settings.js", "setup.js",
-    "sources.js", "tree.js", "viewer.js",
+    "export.js", "history.js", "images-block.js", "login.js", "markup.js",
+    "publish.js", "releases.js", "settings.js", "setup.js", "sources.js",
+    "tree.js", "users.js", "viewer.js",
 )
+
+
+def read_js(name: str) -> str:
+    """Текст модуля интерфейса из web/js."""
+    return (web_dir() / "js" / name).read_text(encoding="utf-8")
+
+
+def run_node_function(source: str, name: str, script: str) -> str:
+    """Исполнить в Node.js функцию из модуля и вернуть её вывод.
+
+    Функция вырезается из модуля вместе с определением (от строки
+    `function name(` до закрывающей скобки в начале строки) и
+    запускается вместе с проверочным сценарием. Без Node.js тест
+    пропускается — в CI GitHub Actions Node предустановлен.
+    """
+    import shutil
+    import subprocess
+
+    if shutil.which("node") is None:
+        pytest.skip("Node.js недоступен: проверка поведения пропущена")
+    start = source.index(f"function {name}(")
+    end = source.index("\n}\n", start) + 3
+    result = subprocess.run(
+        ["node", "--input-type=module", "-e", source[start:end] + "\n" + script],
+        capture_output=True, text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    return result.stdout.strip()
 
 
 @pytest.fixture
@@ -320,29 +350,10 @@ class TestStage8Fixes:
     """
 
     def read(self, name: str) -> str:
-        return (web_dir() / "js" / name).read_text(encoding="utf-8")
+        return read_js(name)
 
     def run_node_functions(self, app_js: str, name: str, script: str) -> str:
-        """Исполнить в Node.js функцию из app.js и вернуть её вывод.
-
-        Функция вырезается из модуля вместе с определением (от строки
-        `function name(` до закрывающей скобки в начале строки) и
-        запускается вместе с проверочным сценарием. Без Node.js тест
-        пропускается — в CI GitHub Actions Node предустановлен.
-        """
-        import shutil
-        import subprocess
-
-        if shutil.which("node") is None:
-            pytest.skip("Node.js недоступен: проверка поведения пропущена")
-        start = app_js.index(f"function {name}(")
-        end = app_js.index("\n}\n", start) + 3
-        result = subprocess.run(
-            ["node", "--input-type=module", "-e", app_js[start:end] + "\n" + script],
-            capture_output=True, text=True,
-        )
-        assert result.returncode == 0, result.stderr
-        return result.stdout.strip()
+        return run_node_function(app_js, name, script)
 
     def test_picker_listeners_bound_once(self):
         """После щелчка по «Обновить» список программ не закрывался сам:
@@ -553,3 +564,264 @@ class TestSetupWizard:
         assert ".setup-grid" in css
         assert ".setup-messages" in css
         assert ".setup-dialog" in css
+
+
+class TestAuthUi:
+    """Контракты интерфейса входа по паролю (шаг 9.1).
+
+    Страница входа, имя пользователя и «Выйти» в строке состояния, диалог
+    «Пользователи…», поля входа в настройках. Права проверяет сервер; здесь
+    закреплены элементы, строки и переход на страницу входа.
+    """
+
+    def test_login_page_is_served(self):
+        app_db.set_engine(None)
+        client = TestClient(create_app(Config(auth_enabled=True)), base_url="http://127.0.0.1")
+        html = client.get("/login.html").text
+        assert client.get("/login.html").status_code == 200
+        for fragment in [
+            'id="login-form"', 'id="login"', 'id="password"', 'id="login-submit"',
+            'id="setup-form"', 'id="setup-login"', 'id="setup-name"',
+            'id="setup-password"', 'id="setup-confirm"', 'id="setup-submit"',
+            'id="login-error"', 'id="setup-button"',
+            "Войти", "Создать администратора", "Подключение к базе…",
+            '/js/login.js', 'name="viewport"',
+        ]:
+            assert fragment in html, fragment
+        # страница входа общедоступна и без сеанса
+        assert 'id="setup-form" class="form-grid login-form" hidden' in html
+
+    def test_index_has_session_controls(self, client):
+        html = client.get("/").text
+        for fragment in [
+            'id="current-user"',     # имя вошедшего
+            'id="logout-button"',    # «Выйти»
+            'id="users-button"',     # диалог «Пользователи…»
+        ]:
+            assert fragment in html, fragment
+        for control in ("current-user", "logout-button", "users-button"):
+            rest = html.split(f'id="{control}"', 1)[1].split(">", 1)[0]
+            assert "hidden" in rest, control       # до входа скрыты
+
+    def test_login_module_rules(self):
+        login_js = read_js("login.js")
+        for fragment in [
+            "api.me()", "api.login(", "api.firstAdmin(", "openSetupWizard",
+            'document.getElementById("login-form")',
+            "Пароли не совпадают.",
+            "База данных недоступна",   # без базы вход невозможен — сообщение и мастер
+        ]:
+            assert fragment in login_js, fragment
+        assert "location.replace(`/${location.hash}`)" in login_js   # возврат адреса после входа
+        assert "me.setup" in login_js      # первый администратор — только пока нет пользователей
+
+    def test_api_client_auth_endpoints(self):
+        api_js = read_js("api.js")
+        for fragment in [
+            "/api/auth/me", "/api/auth/login", "/api/auth/logout", "/api/auth/setup",
+            "/api/users",
+        ]:
+            assert fragment in api_js, fragment
+        # без сеанса (401) интерфейс уходит на страницу входа
+        assert "if (response.status === 401) redirectToLogin();" in api_js
+        assert "login.html" in api_js and "location.replace" in api_js
+
+    def test_app_js_session_rules(self):
+        app_js = read_js("app.js")
+        for fragment in [
+            "applySession(await api.me())", "function applySession(",
+            "api.logout()", "openUsers()",
+            "elements.settingsButton.hidden = !state.admin",
+            "elements.usersButton.hidden = !state.admin",
+        ]:
+            assert fragment in app_js, fragment
+        # мастер подключения и #setup — только администратору
+        assert "state.admin && new URLSearchParams(location.hash.slice(1)).has(\"setup\")" in app_js
+
+    def test_apply_session_behaviour(self):
+        """Без сеанса — страница входа с сохранением адреса; редактору
+        закрыты настройки, подключение и пользователи; локальный режим
+        (вход выключен) открыт всем."""
+        app_js = read_js("app.js")
+        output = run_node_function(
+            app_js, "applySession",
+            'const state = { user: null, admin: true };\n'
+            'const elements = { currentUser: {}, logoutButton: {}, settingsButton: {}, usersButton: {} };\n'
+            'const moves = [];\n'
+            'const location = { hash: "#program=1", replace: (url) => moves.push(url) };\n'
+            'const snap = () => ({ admin: state.admin, settings: elements.settingsButton.hidden,'
+            ' users: elements.usersButton.hidden, logout: elements.logoutButton.hidden,'
+            ' name: elements.currentUser.textContent, userHidden: elements.currentUser.hidden });\n'
+            'const anonymous = applySession({ required: true, user: null });\n'
+            'const editor = applySession({ required: true, user: { Name: "Анна", Login: "anna", Role: "editor" } });\n'
+            'const afterEditor = snap();\n'
+            'const admin = applySession({ required: true, user: { Name: "", Login: "admin", Role: "admin" } });\n'
+            'const afterAdmin = snap();\n'
+            'const local = applySession({ required: false, user: { Name: "Иван", Role: "admin" } });\n'
+            'console.log(JSON.stringify({ anonymous, moves, editor, admin, local,'
+            ' afterEditor, afterAdmin, afterLocal: snap() }));',
+        )
+        import json
+
+        result = json.loads(output)
+        assert result["anonymous"] is False                 # уход на страницу входа
+        assert result["moves"] == ["/login.html#program=1"]  # адрес сохранён
+        assert result["editor"] is True and result["admin"] is True and result["local"] is True
+        editor = result["afterEditor"]
+        assert editor == {
+            "admin": False, "settings": True, "users": True,   # редактору закрыты
+            "logout": False, "name": "Анна", "userHidden": False,
+        }
+        admin = result["afterAdmin"]
+        assert admin["admin"] is True and admin["settings"] is False
+        assert admin["users"] is False and admin["logout"] is False
+        assert admin["name"] == "admin"       # пустое имя — логин
+        local = result["afterLocal"]
+        assert local == {
+            "admin": True, "settings": False, "users": False,
+            "logout": False, "name": "Иван", "userHidden": False,
+        }
+
+    def test_users_module_rules(self):
+        users_js = read_js("users.js")
+        for fragment in [
+            "api.users()", "api.addUser(", "api.updateUser(", "api.deleteUser(",
+            'id: "users-dialog"', 'id: "users-form"', 'id: "user-login"', 'id: "user-name"',
+            'id: "user-password"', 'id: "user-role"', 'id: "user-save"', 'id: "user-cancel"',
+            "Изменить", "Удалить", "confirmBox",      # удаление — с подтверждением
+            "чтобы не менять",                        # пустой пароль при изменении
+        ]:
+            assert fragment in users_js, fragment
+        date = run_node_function(
+            users_js, "formatDate",
+            'console.log([formatDate("2026-12-11T10:20:30"), formatDate(""), formatDate(null)].join("|"));',
+        )
+        assert date == "11.12.2026||"
+
+    def test_settings_auth_fields(self):
+        settings_js = read_js("settings.js")
+        for fragment in [
+            "auth.enabled", "auth.session_hours", "server.host", "server.port",
+            "id: \"settings-auth\"", "Требовать вход по логину и паролю",
+            "0.0.0.0", "Срок действия сеанса",
+        ]:
+            assert fragment in settings_js, fragment
+
+    def test_auth_css(self, client):
+        css = client.get("/css/app.css").text
+        for rule in (".login-page", ".login-card", ".form-grid__control", ".statusbar__user", ".users-table"):
+            assert rule in css, rule
+        assert "clamp(" in css.split(".login-card h1")[1].split("}")[0]   # размер заголовка страницы входа
+
+    def test_logout_uses_api(self):
+        app_js = read_js("app.js")
+        block = app_js.split('elements.logoutButton.addEventListener("click"')[1].split("\n});")[0]
+        assert "await api.logout()" in block
+        assert 'location.replace("/login.html")' in block     # после выхода — страница входа
+
+
+class TestExportUi:
+    """Диалог «Экспорт…» (шаг 9.2)."""
+
+    def test_index_has_export_button(self, client):
+        html = client.get("/").text
+        assert 'id="export-button"' in html
+        assert "Экспорт…" in html
+
+    def test_export_module_rules(self):
+        export_js = read_js("export.js")
+        for fragment in [
+            "export function buildUrl", "export function openExport",
+            "export-scope", "export-format", "export-download",
+            "Word (DOCX)", "PDF", "Сайт (архив ZIP)",
+            "Статья", "Документация программы — оба вида",
+            "window.location.assign(buildUrl(",   # скачивание по адресу API
+        ]:
+            assert fragment in export_js, fragment
+
+    def test_build_url_variants(self):
+        export_js = read_js("export.js")
+        result = run_node_function(
+            export_js, "buildUrl",
+            'const state = { docId: 5, programId: 2, kind: "tech" };'
+            "console.log(["
+            'buildUrl("doc", "pdf", state),'
+            'buildUrl("kind", "docx", state),'
+            'buildUrl("program", "html", state)'
+            "].join(\"\\n\"));",
+        )
+        assert result == (
+            "/api/docs/5/export/pdf\n"
+            "/api/programs/2/export/docx?kind=tech\n"
+            "/api/programs/2/export/html"
+        )
+
+    def test_app_js_opens_export(self):
+        app_js = read_js("app.js")
+        block = app_js.split('elements.exportButton.addEventListener("click"')[1].split("\n});")[0]
+        assert "openExport({" in block
+        assert "state.card.ID" in block and "state.programId" in block
+
+
+class TestPublishUi:
+    """Диалог «Опубликовать в GitHub…» (шаг 9.3)."""
+
+    def test_index_has_publish_button(self, client):
+        html = client.get("/").text
+        assert 'id="publish-button"' in html
+        assert "Опубликовать…" in html
+
+    def test_publish_module_rules(self):
+        publish_js = read_js("publish.js")
+        for fragment in [
+            "export async function openPublish",
+            'id: "publish-source"', 'id: "publish-path"', 'id: "publish-branch"',
+            'id: "publish-message"', 'id: "publish-overwrite"', 'id: "publish-diff"',
+            "publishInfo(", "Токен GitHub не введён",
+            "Перезаписать изменённый", "api.publishDoc",
+            "error.status === 409",
+        ]:
+            assert fragment in publish_js, fragment
+
+    def test_api_client_publish_endpoints(self):
+        api_js = read_js("api.js")
+        assert "publishInfo: (docId) => request(\"GET\", `/api/docs/${docId}/publish-info`)" in api_js
+        assert "publishDoc: (docId, payload)" in api_js
+        # 409 публикации: текст из репозитория и статья доступны в ошибке
+        assert "error.remote = data && data.remote" in api_js
+        assert "error.article = data && data.article" in api_js
+
+    def test_app_js_opens_publish(self):
+        app_js = read_js("app.js")
+        block = app_js.split('elements.publishButton.addEventListener("click"')[1].split("\n});")[0]
+        assert "openPublish({ card: state.card })" in block
+        assert "showStatusError(error.message)" in block
+
+
+class TestReleasesUi:
+    """Диалог «Релизы GitHub…» (шаг 9.4)."""
+
+    def test_releases_module_rules(self):
+        releases_js = read_js("releases.js")
+        for fragment in [
+            "export async function openReleases",
+            'id: "releases-dialog"', 'id: "releases-propose"',
+            "programReleases(", "proposeReleases(", "уже предложено",
+            "Предложить выбранные",
+        ]:
+            assert fragment in releases_js, fragment
+
+    def test_sources_panel_has_releases_button(self):
+        sources_js = read_js("sources.js")
+        assert 'text: "Релизы GitHub…"' in sources_js
+        assert 'id: "sources-releases"' in sources_js
+        assert "openReleases({" in sources_js
+
+    def test_release_origin_title(self):
+        changes_js = read_js("changes.js")
+        assert 'release: "Релиз GitHub"' in changes_js
+
+    def test_api_client_releases_endpoints(self):
+        api_js = read_js("api.js")
+        assert "programReleases: (programId) =>" in api_js
+        assert "proposeReleases: (programId, entries) =>" in api_js

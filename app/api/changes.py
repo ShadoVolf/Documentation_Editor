@@ -30,6 +30,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
+from app.api.auth import author_name
 from app.db import fetchone
 from app.services import changes as changes_service
 from app.services.changes import ChangeError
@@ -56,7 +57,8 @@ class DraftsApprovePayload(BaseModel):
 
 
 def _user(request: Request) -> str:
-    return request.app.state.config.user_name
+    """Подпись решений по записям: имя вошедшего, без входа — user.name (9.1)."""
+    return author_name(request)
 
 
 def _error(status: int, message: str) -> JSONResponse:

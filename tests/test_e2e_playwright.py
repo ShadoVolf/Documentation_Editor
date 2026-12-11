@@ -1,8 +1,8 @@
-"""Сквозные сценарии раздела 10.3 плана в реальном браузере (шаги 7.2 и 8.2).
+"""Сквозные сценарии раздела 10.3 плана в реальном браузере (шаги 7.2, 8.2, 9.5 и 10.5).
 
 Запускаются только при переменной окружения PLAYWRIGHT_E2E=1 (в CI —
 обязательная задача e2e workflow tests.yml). Сервер приложения поднимается
-на тестовой базе; браузер Chromium проходит восемь сценариев:
+на тестовой базе; браузер Chromium проходит сценарии:
 
 1. первый запуск и мастер подключения к недоступной базе;
 2. выбор программы, вида документации, поиск, чтение статьи;
@@ -11,7 +11,10 @@
 5. записи по сравнению версий;
 6. конфликт двух пользователей;
 7. импорт из GitHub и конфликты версий;
-8. история статьи и восстановление.
+<arg_value>8. история статьи и восстановление;
+9. вход по паролю на общем сервере: администратор и редактор;
+10. экспорт статьи и документации программы в Word, PDF и статический сайт;
+11. публикация статьи в репозиторий на имитации GitHub и защита от перезаписи чужого файла.
 
 API GitHub заменён локальным стабом (фикстура github_stub): он отдаёт
 дерево ветки, файлы и коммит так же, как api.github.com, поэтому сценарии
@@ -21,6 +24,7 @@ API GitHub заменён локальным стабом (фикстура gith
 """
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import os
@@ -33,8 +37,10 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import zipfile
 import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
 import pytest
 from sqlalchemy import text
@@ -95,6 +101,7 @@ class _GitHubStub:
     def __init__(self) -> None:
         self.files: dict[str, bytes] = {}
         self.requests: list[tuple[str, str | None]] = []
+        self.releases: list[dict] = []
         self.base_url = ""
 
     def sha(self, path: str) -> str:
@@ -139,6 +146,8 @@ class _StubHandler(BaseHTTPRequestHandler):
         stub.requests.append((path, self.headers.get("Authorization")))
         match = re.fullmatch(r"/repos/([^/]+)/([^/]+)/(git/trees|contents|commits)/(.+)", path)
         if not match or match.group(1, 2) != (OWNER, REPO):
+            if path == f"/repos/{OWNER}/{REPO}/releases":
+                return self._send_json(200, stub.releases)
             return self._send_json(404, {"message": "Not Found"})
         kind, rest = match.group(3), match.group(4)
         if kind == "git/trees":
@@ -149,11 +158,36 @@ class _StubHandler(BaseHTTPRequestHandler):
         if rest not in stub.files:
             return self._send_json(404, {"message": "Not Found"})
         content = stub.files[rest]
+        accept = self.headers.get("Accept", "")
+        if "raw" not in accept:
+            # сведения о файле (шаг 9.3): sha и размер
+            return self._send_json(200, {
+                "sha": stub.sha(rest), "size": len(content),
+            })
         self.send_response(200)
         self.send_header("Content-Type", "application/octet-stream")
         self.send_header("Content-Length", str(len(content)))
         self.end_headers()
         self.wfile.write(content)
+
+    def do_PUT(self):
+        """Запись файла через API содержимого (публикация, шаг 9.3)."""
+        stub: _GitHubStub = self.server.stub  # type: ignore[attr-defined]
+        path = urllib.parse.unquote(urllib.parse.urlsplit(self.path).path)
+        match = re.fullmatch(r"/repos/([^/]+)/([^/]+)/contents/(.+)", path)
+        if not match or match.group(1, 2) != (OWNER, REPO):
+            return self._send_json(404, {"message": "Not Found"})
+        length = int(self.headers.get("Content-Length") or 0)
+        payload = json.loads(self.rfile.read(length) or b"{}")
+        rest = match.group(3)
+        given_sha = payload.get("sha")
+        if rest in stub.files and given_sha != stub.sha(rest):
+            return self._send_json(409, {"message": "sha does not match"})
+        if rest not in stub.files and given_sha:
+            return self._send_json(409, {"message": "sha does not match"})
+        stub.set_file(rest, base64.b64decode(payload["content"]))
+        return self._send_json(200, {"content": {"sha": stub.sha(rest)},
+                                     "commit": {"sha": stub.commit}})
 
     def _send_json(self, status: int, payload: dict) -> None:
         body = json.dumps(payload).encode("utf-8")
@@ -272,6 +306,40 @@ def offline_server_url(github_stub, tmp_path):
     cfg = make_test_config(
         db_port=_free_port(),
         github_api_base=github_stub.base_url,
+        source_path=tmp_path / "config.ini",
+        server_open_browser=False,
+    )
+    server, url = _start_server(cfg)
+    yield url
+    server.should_exit = True
+
+
+@pytest.fixture
+def auth_server_url(github_stub, tmp_path):
+    """Сервер с включённым входом по паролю (сценарий 9, шаг 9.1).
+
+    Таблицы пользователей очищает фикстура clean_tables: пользователи
+    создаются в самом сценарии.
+    """
+    cfg = make_test_config(
+        github_api_base=github_stub.base_url,
+        auth_enabled=True,
+        source_path=tmp_path / "config.ini",
+        server_open_browser=False,
+    )
+    server, url = _start_server(cfg)
+    yield url
+    server.should_exit = True
+
+
+@pytest.fixture
+def offline_auth_server_url(github_stub, tmp_path):
+    """Сервер с включённым входом и недоступной базой (сценарий 9: страница входа
+    сообщает о базе и предлагает мастер подключения)."""
+    cfg = make_test_config(
+        db_port=_free_port(),
+        github_api_base=github_stub.base_url,
+        auth_enabled=True,
         source_path=tmp_path / "config.ini",
         server_open_browser=False,
     )
@@ -1236,3 +1304,406 @@ class TestEndToEnd:
         revisions = _api(server_url, "GET", f"/api/docs/{card['ID']}/revisions")["revisions"]
         assert [rev["RevNo"] for rev in revisions] == [4, 3, 2, 1]
         assert _history(prepared_schema, program_id) == []
+
+
+# ----------------------------------------------------------------------
+# Общий сервер: вход по паролю
+# ----------------------------------------------------------------------
+def _session_api(page, base: str, method: str, path: str, payload=None, status: int = 200):
+    """Запрос к API из контекста страницы — с cookie её сеанса."""
+    data = json.dumps(payload).encode("utf-8") if payload is not None else None
+    headers = {**XRW, "Content-Type": "application/json"} if data is not None else XRW
+    response = page.request.fetch(base + path, method=method, headers=headers, data=data)
+    assert response.status == status, f"{method} {path}: {response.status} {response.text()}"
+    return response.json()
+
+
+def _user_rows(engine) -> list[str]:
+    return [row["Login"] for row in _rows(engine, "SELECT `Login` FROM `app_user` ORDER BY `ID`")]
+
+
+@pytest.mark.e2e
+class TestSharedServer:
+    """Сценарий 9 раздела 10.3 плана (шаг 9.5): вход по паролю на общем сервере.
+
+    Сервер с включённым входом (фикстура auth_server_url); пользователи
+    создаются действиями в браузере: первый администратор — на странице
+    входа, редактор — в диалоге «Пользователи…». Редактор не видит
+    настроек и управления пользователями; сеанс, удалённый из базы,
+    перестаёт действовать с возвратом на страницу входа.
+    """
+
+    def test_9_login_users_and_rights(self, page, prepared_schema, auth_server_url):
+        base = auth_server_url
+        program_id, _ = seed_programs(prepared_schema, [PROGRAM, EMPTY_PROGRAM])
+
+        # Без сеанса документация открывается страницей входа; адрес, с
+        # которого ушли, сохраняется в hash. Пользователей ещё нет —
+        # предложено создать первого администратора.
+        page.goto(base + "/#program=" + str(program_id))
+        page.wait_for_url(base + "/login.html#program=" + str(program_id))
+        expect(page.locator("#login-lead")).to_have_text(
+            "Пользователей ещё нет: создайте администратора."
+        )
+        expect(page.locator("#login-form")).to_be_hidden()
+        expect(page.locator("#setup-form")).to_be_visible()
+
+        page.locator("#setup-login").fill("admin")
+        page.locator("#setup-name").fill("Анна Администраторова")
+        page.locator("#setup-password").fill("Пароль-админа-2026")
+        page.locator("#setup-confirm").fill("другой-пароль-2026")
+        page.locator("#setup-submit").click()
+        expect(page.locator("#login-error")).to_have_text("Пароли не совпадают.")
+        page.locator("#setup-confirm").fill("Пароль-админа-2026")
+        page.locator("#setup-submit").click()
+        # после входа возвращается адрес, с которого ушли на страницу входа
+        page.wait_for_url(base + "/#program=" + str(program_id))
+        expect(page.locator("#current-user")).to_have_text("Анна Администраторова")
+        expect(page.locator("#program-name")).to_have_text(PROGRAM["name"])
+        for button in ("#settings-button", "#users-button", "#logout-button"):
+            expect(page.locator(button)).to_be_visible()
+
+        # В базе — только хеши пароля и токена; cookie сеанса (HttpOnly)
+        # недоступен сценарию страницы.
+        sessions = _rows(prepared_schema, "SELECT `TokenHash` FROM `app_session`")
+        assert len(sessions) == 1 and re.fullmatch(r"[0-9a-f]{64}", sessions[0]["TokenHash"])
+        stored = _rows(
+            prepared_schema, "SELECT `PasswordHash` FROM `app_user` WHERE `Login` = 'admin'"
+        )
+        assert stored[0]["PasswordHash"].startswith("scrypt$")
+        cookie = next(c for c in page.context.cookies() if c["name"] == "de_session")
+        assert cookie["httpOnly"] is True and cookie["sameSite"] == "Strict"
+        assert "de_session" not in page.evaluate("document.cookie")
+        me = page.request.get(base + "/api/auth/me").json()
+        assert me["user"]["Name"] == "Анна Администраторова"
+        assert me["user"]["Role"] == "admin" and "PasswordHash" not in me["user"]
+
+        # Диалог «Пользователи…»: добавление редактора, повтор логина,
+        # изменение имени.
+        page.locator("#users-button").click()
+        users = page.locator("#users-dialog")
+        expect(users.locator(".users-table tbody tr")).to_have_count(1)
+        expect(users.locator(".users-table tbody tr")).to_contain_text("Анна Администраторова")
+        page.locator("#user-login").fill("editor")
+        page.locator("#user-name").fill("Борис Редакторов")
+        page.locator("#user-password").fill("Пароль-редактора-2026")
+        page.locator("#user-save").click()
+        expect(users.locator(".users-table tbody tr")).to_have_count(2)
+        editor_row = users.locator(".users-table tbody tr").nth(1)
+        expect(editor_row.locator("td")).to_contain_text(
+            ["editor", "Борис Редакторов", "редактор", time.strftime("%d.%m.%Y")]
+        )
+
+        page.locator("#user-login").fill("admin")
+        page.locator("#user-name").fill("Двойник")
+        page.locator("#user-password").fill("Пароль-двойника-2026")
+        page.locator("#user-save").click()
+        expect(users.locator(".field-error")).to_have_text("Логин 'admin' уже занят.")
+
+        editor_row.get_by_role("button", name="Изменить").click()
+        expect(users.locator("#user-login")).to_be_disabled()
+        expect(users.locator("#user-password")).to_have_attribute(
+            "placeholder", "оставьте пустым, чтобы не менять"
+        )
+        users.locator("#user-name").fill("Борис Ред.")
+        users.locator("#user-save").click()
+        expect(editor_row).to_contain_text("Борис Ред.")
+        expect(users.locator("#user-login")).to_be_enabled()
+        _close(users)
+
+        # Выход удаляет сеанс из базы; неверный пароль — сообщение.
+        page.locator("#logout-button").click()
+        page.wait_for_url(base + "/login.html")
+        assert _rows(prepared_schema, "SELECT `TokenHash` FROM `app_session`") == []
+        page.locator("#login").fill("admin")
+        page.locator("#password").fill("неверный-пароль")
+        page.locator("#login-submit").click()
+        expect(page.locator("#login-error")).to_have_text("Неверный логин или пароль.")
+
+        # Редактор работает с документацией, но не видит настроек,
+        # подключения к базе и управления пользователями.
+        page.locator("#password").fill("Пароль-редактора-2026")
+        page.locator("#login").fill("editor")
+        page.locator("#login-submit").click()
+        page.wait_for_url(base + "/")
+        expect(page.locator("#current-user")).to_have_text("Борис Ред.")
+        for button in ("#settings-button", "#users-button", "#setup-button"):
+            expect(page.locator(button)).to_be_hidden()
+        page.goto(base + "/#setup")
+        expect(page.locator("#current-user")).to_have_text("Борис Ред.")
+        expect(page.locator("#setup-dialog")).to_have_count(0)
+        expect(page.locator("#settings-button")).to_be_hidden()
+        for path in ("/api/settings", "/api/users"):
+            _session_api(page, base, "GET", path, status=403)
+        _session_api(page, base, "POST", "/api/users", {
+            "Login": "third", "Password": "Пароль-третьего-2026", "Name": "Третий",
+        }, status=403)
+        # автор статьи — имя вошедшего редактора
+        card = _session_api(page, base, "POST", "/api/docs", {
+            "ProgramID": program_id, "Kind": "user", "Section": "Общее",
+            "Title": "Статья редактора", "Slug": "e2e/editor", "Content": "Текст редактора.",
+        })
+        assert card["CreatedBy"] == "Борис Ред."
+
+        # Сеанс, удалённый из базы, перестаёт действовать: приложение
+        # возвращается на страницу входа, сохраняя адрес статьи.
+        _open_program(page, PROGRAM["name"])
+        _refresh_tree(page)
+        _open_article(page, "Статья редактора")
+        with prepared_schema.begin() as conn:
+            conn.execute(text("DELETE FROM `app_session`"))
+        _refresh_tree(page)
+        article_hash = f"#program={program_id}&kind=user&doc={card['ID']}"
+        page.wait_for_url(base + "/login.html" + article_hash)
+
+        # Администратор возвращается к той же статье.
+        page.locator("#login").fill("admin")
+        page.locator("#password").fill("Пароль-админа-2026")
+        page.locator("#login-submit").click()
+        page.wait_for_url(base + "/" + article_hash)
+        expect(page.locator("#view-pane .article__title")).to_have_text("Статья редактора")
+
+        # Удаление пользователя — с подтверждением; себя удалить нельзя.
+        page.locator("#users-button").click()
+        users = page.locator("#users-dialog")
+        expect(users.locator(".users-table tbody tr")).to_have_count(2)
+        users.locator(".users-table tbody tr").nth(1).get_by_role(
+            "button", name="Удалить"
+        ).click()
+        confirm = page.locator(".dialog", has_text="Удалить пользователя editor")
+        expect(confirm).to_contain_text("Его сеансы будут завершены.")
+        confirm.get_by_role("button", name="Удалить", exact=True).click()
+        expect(users.locator(".users-table tbody tr")).to_have_count(1)
+        users.locator(".users-table tbody tr").nth(0).get_by_role(
+            "button", name="Удалить"
+        ).click()
+        confirm = page.locator(".dialog", has_text="Удалить пользователя admin")
+        confirm.get_by_role("button", name="Удалить", exact=True).click()
+        expect(users.locator(".field-error")).to_have_text(
+            "Нельзя удалить собственную учётную запись."
+        )
+        assert _user_rows(prepared_schema) == ["admin"]
+        assert len(_rows(prepared_schema, "SELECT `TokenHash` FROM `app_session`")) == 1
+        _close(users)
+
+        # Настройки: вход включён, срок сеанса изменяется.
+        page.locator("#settings-button").click()
+        settings = page.locator(".dialog", has_text="Общий сервер и вход по паролю")
+        expect(settings.locator("#settings-auth")).to_be_checked()
+        hours = settings.get_by_label("Срок действия сеанса, часов (1–720)")
+        expect(hours).to_have_value("12")
+        hours.fill("8")
+        settings.get_by_role("button", name="Сохранить", exact=True).click()
+        expect(settings).to_have_count(0)
+        saved = page.request.get(base + "/api/settings").json()["settings"]
+        assert saved["auth.enabled"] is True and saved["auth.session_hours"] == 8
+
+        # Удалённый редактор войти не может.
+        page.locator("#logout-button").click()
+        page.wait_for_url(base + "/login.html")
+        page.locator("#login").fill("editor")
+        page.locator("#password").fill("Пароль-редактора-2026")
+        page.locator("#login-submit").click()
+        expect(page.locator("#login-error")).to_have_text("Неверный логин или пароль.")
+
+    def test_9_login_page_with_unreachable_database(
+        self, page, prepared_schema, offline_auth_server_url
+    ):
+        """Сценарий 9, база недоступна: страница входа сообщает об этом и
+        предлагает мастер подключения — им можно воспользоваться на самом
+        сервере (запросы браузера идут с 127.0.0.1)."""
+        base = offline_auth_server_url
+        test = make_test_config()
+        page.goto(base + "/")
+        page.wait_for_url(base + "/login.html")
+        expect(page.locator("#login-error")).to_contain_text("База данных недоступна")
+        expect(page.locator("#login-error")).to_contain_text("Вход невозможен")
+        expect(page.locator("#setup-button")).to_be_visible()
+
+        # вход при недоступной базе — сообщение вместо сеанса
+        page.locator("#login").fill("admin")
+        page.locator("#password").fill("Пароль-админа-2026")
+        page.locator("#login-submit").click()
+        expect(page.locator("#login-error")).to_contain_text("База данных недоступна")
+        expect(page.locator("#login-error")).not_to_contain_text("Вход невозможен")
+
+        page.locator("#setup-button").click()
+        wizard = page.locator("#setup-dialog")
+        expect(wizard).to_be_visible()
+        expect(wizard.get_by_role("button", name="✕")).to_be_visible()
+        expect(wizard.locator(".field-error")).to_contain_text("прочитать не удалось")
+        for label, value in (
+            ("Сервер базы данных", test.db_host),
+            ("Порт", str(test.db_port)),
+            ("Имя базы", test.db_name),
+            ("Пользователь базы", test.db_user),
+        ):
+            wizard.get_by_label(label, exact=True).fill(value)
+        wizard.get_by_role("button", name="Проверить соединение").click()
+        expect(wizard.locator(".setup-messages li").first).to_contain_text(
+            "Соединение установлено"
+        )
+        wizard.get_by_role("button", name="Сохранить и открыть").click()
+        # параметры сохранены, страница перезагружена: база на месте,
+        # пользователей нет — снова предложено создать администратора
+        expect(page.locator("#setup-form")).to_be_visible()
+        expect(page.locator("#login-lead")).to_have_text(
+            "Пользователей ещё нет: создайте администратора."
+        )
+        assert _api(base, "GET", "/api/health")["database"] == "ок"
+
+
+# ----------------------------------------------------------------------
+# Экспорт документации
+# ----------------------------------------------------------------------
+@pytest.mark.e2e
+class TestExportDocs:
+    """Сценарий 10 раздела 10.3 плана (шаг 9.5): экспорт статьи и
+    документации программы в Word, PDF и статический сайт."""
+
+    def test_10_export_three_formats(self, page, prepared_schema, server_url):
+        program_id, _ = seed_programs(prepared_schema, [PROGRAM, OTHER_PROGRAM])
+        card = _create_doc(server_url, program_id, "e2e/export", "Обзор системы",
+                           "Первый абзац статьи.\n\n## Раздел\n\nТекст раздела.")
+        _upload_image(server_url, card["ID"], "скрин.png", "скрин")
+        _load_app(page, server_url)
+        _open_program(page, PROGRAM["name"])
+        _open_article(page, "Обзор системы")
+
+        page.locator("#export-button").click()
+        export = page.locator("#export-dialog")
+        expect(export).to_be_visible()
+
+        # статья в Word: имя файла от сервера, пакет OOXML
+        export.locator('input[name="export-format"][value="docx"]').check()
+        with page.expect_download() as info:
+            export.locator("#export-download").click()
+        download = info.value
+        assert download.suggested_filename.startswith("Обзор системы")
+        assert download.suggested_filename.endswith(".docx")
+        data = Path(download.path()).read_bytes()
+        assert data.startswith(b"PK") and b"word/document.xml" in data
+
+        # документация программы в PDF: встроенный шрифт с кириллицей
+        export.locator('input[name="export-scope"][value="program"]').check()
+        export.locator('input[name="export-format"][value="pdf"]').check()
+        with page.expect_download() as info:
+            export.locator("#export-download").click()
+        data = Path(info.value.path()).read_bytes()
+        assert data.startswith(b"%PDF") and b"/CIDFontType2" in data
+
+        # статический сайт: архив с оглавлением, статьёй, поиском и рисунком
+        export.locator('input[name="export-format"][value="html"]').check()
+        with page.expect_download() as info:
+            export.locator("#export-download").click()
+        with zipfile.ZipFile(info.value.path()) as package:
+            names = package.namelist()
+            assert {"index.html", f"program-{program_id}.html", "search.html",
+                    "search-index.js", "css/site.css"} <= set(names)
+            assert any(name.startswith(f"img/doc{card['ID']}-") for name in names)
+            index = package.read("index.html").decode("utf-8")
+            assert "Редактор спецификаций" in index
+            article = package.read(f"doc-{card['ID']}.html").decode("utf-8")
+            assert "Текст раздела" in article
+            assert 'src="img/doc' in article
+
+
+# ----------------------------------------------------------------------
+# Публикация статей в GitHub
+# ----------------------------------------------------------------------
+@pytest.mark.e2e
+class TestPublishGitHub:
+    """Сценарий 11 раздела 10.3 плана (шаг 9.5): публикация статьи в
+    репозиторий на имитации GitHub и защита от перезаписи чужого файла."""
+
+    def test_11_publish_article_to_github(self, page, prepared_schema, server_url,
+                                          github_stub):
+        program_id = seed_programs(prepared_schema, [PROGRAM])[0]
+        card = _create_doc(server_url, program_id, "e2e/publish", "Обзор системы",
+                           "Текст статьи с рисунком [[img:скрин]].")
+        _upload_image(server_url, card["ID"], "скрин.png", "скрин")
+        _api(server_url, "POST", f"/api/programs/{program_id}/sources", {
+            "Owner": OWNER, "Repo": REPO, "Branch": "main",
+            "Path": "docs", "Include": "*.md",
+        })
+
+        _load_app(page, server_url)
+        _open_program(page, PROGRAM["name"])
+        _open_article(page, "Обзор системы")
+        page.locator("#publish-button").click()
+        dialog = page.locator("#publish-dialog")
+        expect(dialog).to_be_visible()
+        # путь — из папки источника и Slug статьи, ветка — из источника
+        expect(dialog.locator("#publish-path")).to_have_value("docs/e2e/publish.md")
+        expect(dialog.locator("#publish-branch")).to_have_value("main")
+
+        dialog.locator("#publish-submit").click()
+        done = page.locator(".dialog", has_text="Публикация выполнена")
+        expect(done).to_contain_text(f"{OWNER}/{REPO}")
+        # файл и рисунок появились в репозитории, маркер стал ссылкой
+        published = github_stub.files["docs/e2e/publish.md"].decode("utf-8")
+        assert "![скрин](images/скрин.png)" in published
+        assert github_stub.files["docs/e2e/images/скрин.png"]
+        done.get_by_role("button", name="Закрыть", exact=True).click()
+        expect(done).to_have_count(0)
+
+        # файл изменили в репозитории напрямую: публикация не перезаписывает молча
+        github_stub.set_file("docs/e2e/publish.md",
+                             "# Изменён напрямую из репозитория\n")
+        page.locator("#publish-button").click()
+        dialog = page.locator("#publish-dialog")
+        dialog.locator("#publish-submit").click()
+        diff = dialog.locator("#publish-diff")
+        expect(diff).to_contain_text("Изменён напрямую из репозитория")
+        expect(diff).to_contain_text("Текст статьи с рисунком")
+
+        # с флажком «Перезаписать» публикация выполняется
+        dialog.locator("#publish-overwrite").check()
+        dialog.locator("#publish-submit").click()
+        done = page.locator(".dialog", has_text="Публикация выполнена")
+        expect(done).to_contain_text(f"{OWNER}/{REPO}")
+        assert "[[img:скрин]]" not in github_stub.files["docs/e2e/publish.md"].decode("utf-8")
+
+    def test_11_releases_to_history(self, page, prepared_schema, server_url, github_stub):
+        """Сценарий 11: описания релизов GitHub — в историю обновлений."""
+        program_id = seed_programs(prepared_schema, [PROGRAM])[0]
+        github_stub.releases = [{
+            "tag_name": "v2.1.0", "name": "Второй релиз",
+            "published_at": "2026-11-30T12:00:00Z",
+            "body": "## Изменения\n\n### Ускорение\n\n- Пересчёт быстрее в 2 раза\n",
+        }]
+        _api(server_url, "POST", f"/api/programs/{program_id}/sources", {
+            "Owner": OWNER, "Repo": REPO, "Branch": "main",
+            "Path": "docs", "Include": "*.md",
+        })
+
+        _load_app(page, server_url)
+        _open_program(page, PROGRAM["name"])
+        page.locator("#sources-button").click()
+        panel = page.locator("#sources-panel")
+        panel.locator("#sources-releases").click()
+        releases = page.locator("#releases-dialog")
+        expect(releases).to_be_visible()
+        expect(releases).to_contain_text("v2.1.0 — Второй релиз")
+        expect(releases).to_contain_text(
+            "Версия v2.1.0: Ускорение: Пересчёт быстрее в 2 раза")
+
+        releases.locator("#releases-propose").click()
+        done = page.locator(".dialog", has_text="Предложено записей: 1")
+        expect(done).to_contain_text("Предложено записей: 1")
+        done.get_by_role("button", name="Закрыть", exact=True).click()
+
+        # записи в очереди: дата релиза, источник «Релиз GitHub»
+        drafts = _api(
+            server_url, "GET",
+            f"/api/programs/{program_id}/change-drafts")["drafts"]
+        assert len(drafts) == 1
+        assert drafts[0]["Origin"] == "release"
+        assert drafts[0]["Date"].startswith("2026-11-30")
+        approved = _api(server_url, "POST",
+                        f"/api/change-drafts/{drafts[0]['ID']}/approve")
+        assert approved["ChangeID"]
+        changes = _api(
+            server_url, "GET", f"/api/programs/{program_id}/changes")["changes"]
+        assert changes[0]["Text"] == "Версия v2.1.0: Ускорение: Пересчёт быстрее в 2 раза"
+        assert changes[0]["Date"].startswith("2026-11-30")

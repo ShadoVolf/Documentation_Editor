@@ -48,7 +48,8 @@ export function dialog(title, { onClose, id } = {}) {
   return { backdrop, box, body, footer };
 }
 
-/** Спросить подтверждение (обещание, true — «да»). */
+/** Спросить подтверждение (обещание, true — «да»).
+ *  no: null убирает кнопку «Отмена» — остаётся уведомление с одной кнопкой. */
 export function confirmBox(message, { title = "Подтверждение", yes = "Да", no = "Отмена" } = {}) {
   return new Promise((resolve) => {
     const { backdrop, body, footer } = dialog(title, { onClose: close });
@@ -56,8 +57,11 @@ export function confirmBox(message, { title = "Подтверждение", yes 
     const yesButton = el("button", {
       class: "btn btn--primary", type: "button", text: yes, onClick: () => finish(true),
     });
-    const noButton = el("button", { type: "button", text: no, onClick: () => finish(false) });
-    footer.append(yesButton, noButton);
+    const buttons = [yesButton];
+    if (no !== null) {
+      buttons.push(el("button", { type: "button", text: no, onClick: () => finish(false) }));
+    }
+    footer.append(...buttons);
 
     function close() { finish(false); }
     function finish(value) {

@@ -16,6 +16,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
+from app.api.auth import author_name
 from app.services import docs as docs_service
 from app.services.docs import (
     KINDS,
@@ -40,8 +41,8 @@ class DocPayload(BaseModel):
 
 
 def _user(request: Request) -> str:
-    """Имя пользователя из конфигурации — подпись статей и ревизий."""
-    return request.app.state.config.user_name
+    """Подпись статей и ревизий: имя вошедшего, без входа — user.name (9.1)."""
+    return author_name(request)
 
 
 def _error(status: int, message: str, **extra) -> JSONResponse:

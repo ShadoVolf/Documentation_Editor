@@ -6,7 +6,7 @@
 Что делает:
     1. Проверяет, что таблицы программ `programs_type` и `programs_changes`
        существуют и содержат нужные столбцы (ID, ProgramID, Text, Date).
-    2. Создаёт пять новых таблиц из sql/001_init.sql.
+    2. Создаёт семь новых таблиц из sql/001_init.sql.
     3. Если таблица `documentation` уже создана модулем Documentation из
        DashBoard (старая схема: уникальный ключ только по Slug) — добавляет
        недостающие столбцы и заменяет уникальный ключ на (ProgramID, Kind, Slug).
@@ -21,6 +21,7 @@
 from __future__ import annotations
 
 import argparse
+import re
 import sys
 from pathlib import Path
 
@@ -57,6 +58,13 @@ NEW_TABLES = (
     "documentation_revision",
     "doc_change_entry",
     "program_repo",
+    "app_user",
+    "app_session",
+)
+
+# Имя таблицы в начале оператора CREATE из sql/001_init.sql.
+_TABLE_NAME_RE = re.compile(
+    r"^\s*CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?`?(\w+)`?", re.IGNORECASE
 )
 
 
@@ -163,11 +171,68 @@ def upgrade_documentation_table(conn) -> list[str]:
     return actions
 
 
+def upgrade_doc_change_entry(conn) -> list[str]:
+    """Обновить `doc_change_entry` до текущей схемы (шаг 9.4).
+
+    Добавляет столбец `EntryDate` (дата записи — дата релиза GitHub) и
+    значение `release` перечисления `Origin` для таблиц, созданных до
+    шага 9.4. Уже обновлённая таблица не меняется. Без права ALTER —
+    понятная инструкция администратору базы.
+    """
+    columns = conn.execute(
+        text(
+            "SELECT COLUMN_NAME, COLUMN_TYPE FROM information_schema.columns "
+            "WHERE table_schema = DATABASE() AND table_name = 'doc_change_entry'"
+        )
+    ).mappings().all()
+    if not columns:
+        return []  # таблицы ещё нет — её создаст create_new_tables
+    present = {row["COLUMN_NAME"]: (row["COLUMN_TYPE"] or "") for row in columns}
+    statements = []
+    if "EntryDate" not in present:
+        statements.append(
+            "ALTER TABLE `doc_change_entry` "
+            "ADD COLUMN `EntryDate` DATETIME NULL AFTER `Replaced`")
+    if "release" not in present.get("Origin", ""):
+        statements.append(
+            "ALTER TABLE `doc_change_entry` MODIFY `Origin` "
+            "ENUM('changelog','diff','manual','release') NOT NULL DEFAULT 'diff'")
+    if not statements:
+        return []
+    for statement in statements:
+        try:
+            conn.execute(text(statement))
+        except SQLAlchemyError as exc:
+            code, _ = app_db._extract_code(getattr(exc, "orig", None) or exc)
+            if code == 1142:
+                raise InitError(
+                    "У пользователя базы нет права ALTER для обновления таблицы "
+                    "doc_change_entry (шаг 9.4: столбец EntryDate и Origin = "
+                    "release). Попросите администратора базы выполнить:\n"
+                    + ";\n".join(statements)
+                ) from exc
+            raise
+    conn.commit()
+    return ["doc_change_entry: " + "; ".join(statements)]
+
+
 def create_new_tables(conn) -> list[str]:
-    """Создать недостающие таблицы приложения. Возвращает список созданных."""
+    """Создать недостающие таблицы приложения.
+
+    Возвращает таблицы из NEW_TABLES, существующие после выполнения
+    (созданные сейчас и имевшиеся раньше).
+
+    Операторы CREATE пропускаются для таблиц, которые уже есть: сервер
+    вызывает инициализацию при каждом запуске, а повторный CREATE (даже с
+    IF NOT EXISTS) требует права CREATE — у пользователя базы без этого
+    права сервер с готовыми таблицами должен работать.
+    """
     created: list[str] = []
     statements = read_statements(INIT_SQL)
     for statement in statements:
+        match = _TABLE_NAME_RE.match(statement)
+        if match and table_exists(conn, match.group(1)):
+            continue
         conn.execute(text(statement))
     conn.commit()
     for table in NEW_TABLES:
@@ -201,6 +266,7 @@ def run_init(cfg: Config) -> tuple[list[str], list[str]]:
             check_existing_tables(conn)
             actions = upgrade_documentation_table(conn)
             created = create_new_tables(conn)
+            actions += upgrade_doc_change_entry(conn)
     except InitError:
         raise
     except (app_db.DatabaseError, SQLAlchemyError) as exc:

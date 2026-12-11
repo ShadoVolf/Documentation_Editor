@@ -39,7 +39,9 @@
       <button type="button" class="btn" id="edit-button" title="Редактировать статью">Редактировать</button>
       <button type="button" class="btn btn--primary" id="new-button" title="Создать статью">Новая</button>
       <button type="button" class="btn btn--ghost" id="history-button" title="История статьи">История…</button>
+      <button type="button" class="btn btn--ghost" id="export-button" title="Экспорт статьи и документации программы (шаг 9.2)">Экспорт…</button>
       <button type="button" class="btn btn--ghost" id="sources-button" title="Импорт технической документации из GitHub">GitHub…</button>
+      <button type="button" class="btn btn--ghost" id="publish-button" title="Отправить статью в репозиторий GitHub (шаг 9.3)">Опубликовать…</button>
       <button type="button" class="btn btn--ghost" id="changes-button" title="История обновлений программы">Изменения<span class="badge" id="changes-badge" hidden>0</span></button>
       <button type="button" class="btn btn--ghost" id="settings-button" title="Настройки">Настройки…</button>
     </div>
@@ -49,6 +51,12 @@
   <footer class="statusbar">
     <span id="doc-count">Статей: —</span>
     <span class="spacer"></span>
+    <!-- Вход по паролю (шаг 9.1): кто вошёл, выход и управление пользователями. -->
+    <span class="statusbar__user" id="current-user" title="Вошедший пользователь" hidden></span>
+    <button type="button" class="btn btn--ghost" id="users-button" hidden
+            title="Пользователи входа (шаг 9.1)">Пользователи…</button>
+    <button type="button" class="btn btn--ghost" id="logout-button" hidden
+            title="Завершить сеанс">Выйти</button>
     <button type="button" class="btn btn--ghost" id="setup-button" hidden
             title="Мастер подключения к базе данных (шаг 6.2)">Подключение…</button>
     <span id="db-state"></span>

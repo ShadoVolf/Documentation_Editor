@@ -1,6 +1,6 @@
 [project]
 name = "documentation-editor"
-version = "1.0.1"
+version = "1.1.0"
 description = "Редактор документации по программам: чтение и правка статей в MySQL, регистрация обновлений, импорт из GitHub"
 readme = "README.md"
 requires-python = ">=3.11"

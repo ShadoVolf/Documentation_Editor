@@ -25,16 +25,20 @@ async function request(method, url, { body, params, raw } = {}) {
   if (raw) return response;
   if (!response.ok) {
     let detail = `Сервер ответил ${response.status}`;
+    let data;
     let field, conflict;
     try {
-      const data = await response.json();
+      data = await response.json();
       if (data && data.detail) detail = data.detail;
       field = data && data.field;
       conflict = data && data.conflict;
     } catch { /* ответ без тела JSON */ }
+    if (response.status === 401) redirectToLogin();
     const error = new ApiError(detail, response.status);
     error.field = field;
     error.conflict = conflict;
+    error.remote = data && data.remote;   // публикация 409: текст из репозитория (9.3)
+    error.article = data && data.article;
     throw error;
   }
   if (response.status === 204) return null;
@@ -46,6 +50,13 @@ export class ApiError extends Error {
     super(message);
     this.status = status;
   }
+}
+
+/** Истёк сеанс или вход обязателен (шаг 9.1): уйти на страницу входа.
+ *  Адрес (#program=…&doc=…) сохраняется и возвращается на место после входа. */
+function redirectToLogin() {
+  if (location.pathname.endsWith("/login.html")) return;
+  location.replace(`/login.html${location.hash}`);
 }
 
 export const api = {
@@ -121,6 +132,17 @@ export const api = {
   setupCheck: (payload) => request("POST", "/api/setup/check", { body: payload }),
   setupSave: (payload) => request("POST", "/api/setup/save", { body: payload }),
 
+  // Вход по паролю и пользователи (шаг 9.1).
+  me: () => request("GET", "/api/auth/me"),
+  login: (login, password) =>
+    request("POST", "/api/auth/login", { body: { Login: login, Password: password } }),
+  logout: () => request("POST", "/api/auth/logout", { body: {} }),
+  firstAdmin: (payload) => request("POST", "/api/auth/setup", { body: payload }),
+  users: () => request("GET", "/api/users"),
+  addUser: (payload) => request("POST", "/api/users", { body: payload }),
+  updateUser: (userId, payload) => request("PUT", `/api/users/${userId}`, { body: payload }),
+  deleteUser: (userId) => request("DELETE", `/api/users/${userId}`),
+
   // Источники документации и импорт из GitHub (шаги 5.1–5.5).
   programSources: (programId) =>
     request("GET", `/api/programs/${programId}/sources`),
@@ -139,4 +161,15 @@ export const api = {
     request("GET", `/api/programs/${programId}/conflicts`),
   resolveConflict: (docId, action) =>
     request("POST", `/api/conflicts/${docId}/resolve`, { body: { Action: action } }),
+
+  // Публикация статей в GitHub (шаг 9.3).
+  publishInfo: (docId) => request("GET", `/api/docs/${docId}/publish-info`),
+  publishDoc: (docId, payload) =>
+    request("POST", `/api/docs/${docId}/publish`, { body: payload }),
+
+  // Релизы GitHub (шаг 9.4).
+  programReleases: (programId) =>
+    request("GET", `/api/programs/${programId}/releases`),
+  proposeReleases: (programId, entries) =>
+    request("POST", `/api/programs/${programId}/releases`, { body: { Entries: entries } }),
 };

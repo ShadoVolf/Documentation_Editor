@@ -811,3 +811,69 @@ button.btn--danger { border-color: var(--danger); color: var(--danger); }
 @media (max-width: 640px) {
   .setup-grid { grid-template-columns: 1fr; }
 }
+
+/* ------------------------------------------------------------------ */
+/* Вход по паролю (шаг 9.1): страница входа, пользователь, диалог        */
+/* ------------------------------------------------------------------ */
+.login-page {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 100vh;
+  min-height: 100dvh;
+  padding: 16px 12px;
+}
+.login-card {
+  width: min(100%, 460px);
+  background: var(--bg-raised);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.6);
+  padding: clamp(16px, 4vw, 28px);
+}
+.login-card h1 {
+  margin: 0 0 6px;
+  font-size: clamp(1.25rem, 5vw, 1.6rem);
+  color: var(--color-header);
+}
+.login-card__lead {
+  margin: 0 0 14px;
+  color: var(--text-dim);
+  font-size: clamp(0.9rem, 3vw, 1rem);
+}
+.login-form[hidden] { display: none; }
+.login-card .form-grid { margin: 0; }
+.login-card .form-grid input { padding: 8px 10px; }
+.login-card .field-error { margin: 10px 0 0; }
+.login-card .btn { margin-top: 12px; }
+.form-grid__control { grid-column: 2; justify-self: start; }
+@media (max-width: 640px) {
+  .login-card .form-grid { grid-template-columns: 1fr; }
+  .form-grid__control { grid-column: 1; justify-self: stretch; }
+  .login-card .btn { width: 100%; }
+}
+
+/* Вошедший пользователь в строке состояния. */
+.statusbar__user {
+  color: var(--text);
+  font-weight: 600;
+  max-width: 40vw;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Таблица пользователей в диалоге «Пользователи…». */
+.table-scroll { max-width: 100%; overflow-x: auto; }
+.users-table { width: 100%; border-collapse: collapse; }
+.users-table th, .users-table td {
+  padding: 5px 8px;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  vertical-align: top;
+}
+.users-table th { color: var(--text-dim); background: var(--bg-input); white-space: nowrap; }
+.users-table td:first-child { white-space: nowrap; color: var(--color-hint); }
+.users-table .btn { margin-right: 4px; white-space: nowrap; }
+.users-form { margin-top: 8px; }
+.users-form__buttons { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }

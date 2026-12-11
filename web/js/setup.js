@@ -86,7 +86,12 @@ export function openSetupWizard({ mandatory = false } = {}) {
   backdrop.appendChild(box);
   document.body.appendChild(backdrop);
 
-  load().catch((error) => { message.textContent = error.message; });
+  load().catch((error) => {
+    // Настройки прочитать не удалось (например, база недоступна при
+    // включённом входе): поля остаются пустыми, параметры можно ввести.
+    message.textContent = `Текущие настройки прочитать не удалось: ${error.message} `
+      + "Заполните поля вручную; пустой пароль оставит сохранённый.";
+  });
 
   function payload() {
     return {

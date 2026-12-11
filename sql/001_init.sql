@@ -91,10 +91,11 @@ CREATE TABLE IF NOT EXISTS `doc_change_entry` (
   `RevID` INT UNSIGNED NULL,
   `Text` TEXT,
   `TextHash` CHAR(32) NOT NULL,
-  `Origin` ENUM('changelog','diff','manual') NOT NULL DEFAULT 'diff',
+  `Origin` ENUM('changelog','diff','manual','release') NOT NULL DEFAULT 'diff',
   `Status` ENUM('pending','approved','rejected') NOT NULL DEFAULT 'pending',
   `ChangeID` INT UNSIGNED NULL,
   `Replaced` INT NOT NULL DEFAULT 0,
+  `EntryDate` DATETIME NULL COMMENT 'дата записи (например, дата релиза GitHub; шаг 9.4)',
   `CreatedAt` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `CreatedBy` VARCHAR(255) NULL,
   `DecidedAt` DATETIME NULL,
@@ -124,4 +125,35 @@ CREATE TABLE IF NOT EXISTS `program_repo` (
   `CreatedAt` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (`ID`),
   KEY `idx_repo_program` (`ProgramID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- ----------------------------------------------------------------------
+-- app_user — пользователи входа по паролю (шаг 9.1). В базе хранится только
+-- хеш пароля (scrypt, алгоритм и параметры записаны в той же строке).
+-- Name — подпись статей, ревизий и решений по записям.
+-- ----------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS `app_user` (
+  `ID` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `Login` VARCHAR(64) NOT NULL,
+  `PasswordHash` VARCHAR(255) NOT NULL,
+  `Name` VARCHAR(255) NOT NULL,
+  `Role` ENUM('admin','editor') NOT NULL DEFAULT 'editor',
+  `CreatedAt` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`ID`),
+  UNIQUE KEY `uq_user_login` (`Login`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- ----------------------------------------------------------------------
+-- app_session — сеансы входа (шаг 9.1). В базе хранится только SHA-256
+-- случайного токена сеанса и срок действия; сам токен — в cookie браузера.
+-- ----------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS `app_session` (
+  `TokenHash` CHAR(64) NOT NULL,
+  `UserID` INT UNSIGNED NOT NULL,
+  `CreatedAt` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `ExpiresAt` DATETIME NOT NULL,
+  PRIMARY KEY (`TokenHash`),
+  KEY `idx_session_user` (`UserID`),
+  CONSTRAINT `fk_session_user` FOREIGN KEY (`UserID`)
+    REFERENCES `app_user` (`ID`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

@@ -32,6 +32,7 @@
 """
 from __future__ import annotations
 
+import base64
 import time
 from dataclasses import dataclass
 from urllib.parse import quote
@@ -125,7 +126,8 @@ class GitHubClient:
         return headers
 
     def _request(
-        self, method: str, path: str, *, accept: str | None = None, params: dict | None = None
+        self, method: str, path: str, *, accept: str | None = None,
+        params: dict | None = None, json: dict | None = None,
     ) -> httpx.Response:
         """Запрос с повторами: лимит запросов и ошибки сети.
 
@@ -139,7 +141,8 @@ class GitHubClient:
         network_tries = 0
         while True:
             try:
-                response = self._client.request(method, path, params=params, headers=headers)
+                response = self._client.request(
+                    method, path, params=params, headers=headers, json=json)
             except httpx.TransportError as exc:  # сеть и тайм-ауты — повтор
                 network_tries += 1
                 if network_tries >= MAX_RETRIES:
@@ -270,6 +273,25 @@ class GitHubClient:
         )
         return response.content
 
+    def list_releases(self, owner: str, repo: str) -> list[dict]:
+        """Релизы репозитория (шаг 9.4): тег, название, дата, описание."""
+        owner, repo = _clean_segment(owner), _clean_segment(repo)
+        response = self._request(
+            "GET", f"/repos/{owner}/{repo}/releases", params={"per_page": 100}
+        )
+        releases = []
+        for item in response.json():
+            tag = str(item.get("tag_name") or "").strip()
+            if not tag:
+                continue
+            releases.append({
+                "tag": tag,
+                "name": str(item.get("name") or "").strip(),
+                "published_at": item.get("published_at"),
+                "body": str(item.get("body") or ""),
+            })
+        return releases
+
     def get_branch_commit(self, owner: str, repo: str, branch: str) -> str:
         """SHA последнего коммита ветки (контрольная сумма источника, 5.5)."""
         owner, repo = _clean_segment(owner), _clean_segment(repo)
@@ -280,6 +302,62 @@ class GitHubClient:
         if not sha:
             raise GitHubError("GitHub не вернул коммит ветки.", status=502)
         return str(sha)
+
+    def get_file_info(self, owner: str, repo: str, path: str,
+                      branch: str) -> dict | None:
+        """Сведения о файле в ветке (sha, размер); None — файла нет.
+
+        «Файл не найден» — не ошибка: публикация сама создаёт файл.
+        """
+        owner, repo = _clean_segment(owner), _clean_segment(repo)
+        branch = _clean_branch(branch)
+        quoted = quote(path.lstrip("/"), safe="/")
+        url = f"/repos/{owner}/{repo}/contents/{quoted}"
+        try:
+            response = self._request("GET", url, params={"ref": branch})
+        except GitHubError as exc:
+            if exc.status == 404:
+                return None
+            raise
+        payload = response.json()
+        sha = payload.get("sha")
+        if not sha:
+            raise GitHubError("GitHub не вернул версию файла.", status=502)
+        return {"sha": str(sha), "size": payload.get("size") or 0}
+
+    def put_file(self, owner: str, repo: str, path: str, branch: str,
+                 message: str, content: bytes, sha: str | None = None) -> str:
+        """Записать файл через API содержимого (шаг 9.3).
+
+        `sha` — версия, поверх которой пишем (обновление); без sha GitHub
+        создаёт файл. Токен нужен с правом `contents: write`. Возвращает
+        sha новой версии файла.
+        """
+        owner, repo = _clean_segment(owner), _clean_segment(repo)
+        branch = _clean_branch(branch)
+        quoted = quote(path.lstrip("/"), safe="/")
+        url = f"/repos/{owner}/{repo}/contents/{quoted}"
+        body = {
+            "message": message,
+            "content": base64.b64encode(content).decode("ascii"),
+            "branch": branch,
+        }
+        if sha:
+            body["sha"] = sha
+        try:
+            response = self._request("PUT", url, json=body)
+        except GitHubError as exc:
+            if exc.status == 409:
+                raise GitHubError(
+                    "Файл в репозитории изменён с момента последней публикации. "
+                    "Проверьте различия и повторите.", status=409,
+                ) from exc
+            raise
+        payload = response.json()
+        new_sha = (payload.get("content") or {}).get("sha")
+        if not new_sha:
+            raise GitHubError("GitHub не вернул версию записанного файла.", status=502)
+        return str(new_sha)
 
     def close(self) -> None:
         self._client.close()

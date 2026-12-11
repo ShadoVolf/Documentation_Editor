@@ -26,6 +26,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
+from app.api.auth import author_name
 from app.services import importer as importer_service
 from app.services import jobs as jobs_service
 from app.services import sources as sources_service
@@ -61,7 +62,8 @@ def _error(status: int, message: str) -> JSONResponse:
 
 
 def _user(request: Request) -> str:
-    return request.app.state.config.user_name
+    """Подпись статей и решений по конфликтам: имя вошедшего, без входа — user.name."""
+    return author_name(request)
 
 
 def _image_limit(request: Request) -> int:

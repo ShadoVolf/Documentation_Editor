@@ -12,6 +12,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
+from app.api.auth import author_name
 from app.services import diff as diff_service
 from app.services import docs as docs_service
 
@@ -19,7 +20,8 @@ router = APIRouter(tags=["revisions"])
 
 
 def _user(request: Request) -> str:
-    return request.app.state.config.user_name
+    """Подпись ревизии восстановления: имя вошедшего, без входа — user.name."""
+    return author_name(request)
 
 
 def _error(status: int, message: str) -> JSONResponse:

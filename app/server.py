@@ -19,6 +19,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from app import __version__
+from app.api import changes as changes_api
 from app.api import docs as docs_api
 from app.api import images as images_api
 from app.api import programs as programs_api
@@ -26,6 +27,8 @@ from app.api import revisions as revisions_api
 from app.api import settings as settings_api
 from app.config import Config
 from app.db import DatabaseError, check_connection, fetchone
+from app.services import changes as changes_service
+from app.services import docs as docs_service
 
 ALLOWED_HOSTS = frozenset({"127.0.0.1", "localhost", "[::1]", "::1"})
 MUTATING_METHODS = frozenset({"POST", "PUT", "DELETE", "PATCH"})
@@ -145,6 +148,18 @@ def create_app(cfg: Config | None = None) -> FastAPI:
 
     # API изображений (шаг 2.5): список, файл, загрузка, удаление.
     app.include_router(images_api.router)
+
+    # API изменений (шаг 4.1): история программы, ручное добавление,
+    # предложенные записи и их утверждение/отклонение.
+    app.include_router(changes_api.router)
+
+    # Извлечение записей об обновлениях (шаг 4.5): после каждого
+    # сохранения статьи предложенные записи попадают в очередь
+    # doc_change_entry. Регистрация идемпотентна: create_app может
+    # вызываться повторно (тесты).
+    changes_service.set_config(cfg)
+    if changes_service.handle_doc_saved not in docs_service.on_doc_saved:
+        docs_service.on_doc_saved.append(changes_service.handle_doc_saved)
 
     # Лимит загрузки сверяется с max_allowed_packet при запуске (шаг 2.5):
     # изображение больше пакета сервера не сохранится целиком.

@@ -66,7 +66,10 @@ class TestRequiredColumns:
     def test_required_columns_constant(self):
         assert db_init.REQUIRED_COLUMNS["programs_changes"] == {"ID", "ProgramID", "Text", "Date"}
         assert "ID" in db_init.REQUIRED_COLUMNS["programs_type"]
-        assert len(db_init.NEW_TABLES) == 5
+        # таблицы приложения: статьи, изображения, ревизии, записи изменений,
+        # источники и таблицы входа по паролю (шаг 9.1)
+        assert len(db_init.NEW_TABLES) == 7
+        assert {"app_user", "app_session"} <= set(db_init.NEW_TABLES)
 
 
 # ======================================================================

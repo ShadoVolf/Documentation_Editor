@@ -32,6 +32,7 @@ async function request(method, url, { body, params, raw } = {}) {
       field = data && data.field;
       conflict = data && data.conflict;
     } catch { /* ответ без тела JSON */ }
+    if (response.status === 401) redirectToLogin();
     const error = new ApiError(detail, response.status);
     error.field = field;
     error.conflict = conflict;
@@ -46,6 +47,13 @@ export class ApiError extends Error {
     super(message);
     this.status = status;
   }
+}
+
+/** Истёк сеанс или вход обязателен (шаг 9.1): уйти на страницу входа.
+ *  Адрес (#program=…&doc=…) сохраняется и возвращается на место после входа. */
+function redirectToLogin() {
+  if (location.pathname.endsWith("/login.html")) return;
+  location.replace(`/login.html${location.hash}`);
 }
 
 export const api = {
@@ -120,6 +128,17 @@ export const api = {
   // сохранение параметров подключения в config.ini.
   setupCheck: (payload) => request("POST", "/api/setup/check", { body: payload }),
   setupSave: (payload) => request("POST", "/api/setup/save", { body: payload }),
+
+  // Вход по паролю и пользователи (шаг 9.1).
+  me: () => request("GET", "/api/auth/me"),
+  login: (login, password) =>
+    request("POST", "/api/auth/login", { body: { Login: login, Password: password } }),
+  logout: () => request("POST", "/api/auth/logout", { body: {} }),
+  firstAdmin: (payload) => request("POST", "/api/auth/setup", { body: payload }),
+  users: () => request("GET", "/api/users"),
+  addUser: (payload) => request("POST", "/api/users", { body: payload }),
+  updateUser: (userId, payload) => request("PUT", `/api/users/${userId}`, { body: payload }),
+  deleteUser: (userId) => request("DELETE", `/api/users/${userId}`),
 
   // Источники документации и импорт из GitHub (шаги 5.1–5.5).
   programSources: (programId) =>

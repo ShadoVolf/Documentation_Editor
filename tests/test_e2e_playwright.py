@@ -1,8 +1,8 @@
-"""Сквозные сценарии раздела 10.3 плана в реальном браузере (шаги 7.2 и 8.2).
+"""Сквозные сценарии раздела 10.3 плана в реальном браузере (шаги 7.2, 8.2, 9.5 и 10.5).
 
 Запускаются только при переменной окружения PLAYWRIGHT_E2E=1 (в CI —
 обязательная задача e2e workflow tests.yml). Сервер приложения поднимается
-на тестовой базе; браузер Chromium проходит восемь сценариев:
+на тестовой базе; браузер Chromium проходит сценарии:
 
 1. первый запуск и мастер подключения к недоступной базе;
 2. выбор программы, вида документации, поиск, чтение статьи;
@@ -11,7 +11,8 @@
 5. записи по сравнению версий;
 6. конфликт двух пользователей;
 7. импорт из GitHub и конфликты версий;
-8. история статьи и восстановление.
+8. история статьи и восстановление;
+9. вход по паролю на общем сервере: администратор и редактор.
 
 API GitHub заменён локальным стабом (фикстура github_stub): он отдаёт
 дерево ветки, файлы и коммит так же, как api.github.com, поэтому сценарии
@@ -272,6 +273,40 @@ def offline_server_url(github_stub, tmp_path):
     cfg = make_test_config(
         db_port=_free_port(),
         github_api_base=github_stub.base_url,
+        source_path=tmp_path / "config.ini",
+        server_open_browser=False,
+    )
+    server, url = _start_server(cfg)
+    yield url
+    server.should_exit = True
+
+
+@pytest.fixture
+def auth_server_url(github_stub, tmp_path):
+    """Сервер с включённым входом по паролю (сценарий 9, шаг 9.1).
+
+    Таблицы пользователей очищает фикстура clean_tables: пользователи
+    создаются в самом сценарии.
+    """
+    cfg = make_test_config(
+        github_api_base=github_stub.base_url,
+        auth_enabled=True,
+        source_path=tmp_path / "config.ini",
+        server_open_browser=False,
+    )
+    server, url = _start_server(cfg)
+    yield url
+    server.should_exit = True
+
+
+@pytest.fixture
+def offline_auth_server_url(github_stub, tmp_path):
+    """Сервер с включённым входом и недоступной базой (сценарий 9: страница входа
+    сообщает о базе и предлагает мастер подключения)."""
+    cfg = make_test_config(
+        db_port=_free_port(),
+        github_api_base=github_stub.base_url,
+        auth_enabled=True,
         source_path=tmp_path / "config.ini",
         server_open_browser=False,
     )
@@ -1236,3 +1271,250 @@ class TestEndToEnd:
         revisions = _api(server_url, "GET", f"/api/docs/{card['ID']}/revisions")["revisions"]
         assert [rev["RevNo"] for rev in revisions] == [4, 3, 2, 1]
         assert _history(prepared_schema, program_id) == []
+
+
+# ----------------------------------------------------------------------
+# Общий сервер: вход по паролю
+# ----------------------------------------------------------------------
+def _session_api(page, base: str, method: str, path: str, payload=None, status: int = 200):
+    """Запрос к API из контекста страницы — с cookie её сеанса."""
+    data = json.dumps(payload).encode("utf-8") if payload is not None else None
+    headers = {**XRW, "Content-Type": "application/json"} if data is not None else XRW
+    response = page.request.fetch(base + path, method=method, headers=headers, data=data)
+    assert response.status == status, f"{method} {path}: {response.status} {response.text()}"
+    return response.json()
+
+
+def _user_rows(engine) -> list[str]:
+    return [row["Login"] for row in _rows(engine, "SELECT `Login` FROM `app_user` ORDER BY `ID`")]
+
+
+@pytest.mark.e2e
+class TestSharedServer:
+    """Сценарий 9 раздела 10.3 плана (шаг 9.5): вход по паролю на общем сервере.
+
+    Сервер с включённым входом (фикстура auth_server_url); пользователи
+    создаются действиями в браузере: первый администратор — на странице
+    входа, редактор — в диалоге «Пользователи…». Редактор не видит
+    настроек и управления пользователями; сеанс, удалённый из базы,
+    перестаёт действовать с возвратом на страницу входа.
+    """
+
+    def test_9_login_users_and_rights(self, page, prepared_schema, auth_server_url):
+        base = auth_server_url
+        program_id, _ = seed_programs(prepared_schema, [PROGRAM, EMPTY_PROGRAM])
+
+        # Без сеанса документация открывается страницей входа; адрес, с
+        # которого ушли, сохраняется в hash. Пользователей ещё нет —
+        # предложено создать первого администратора.
+        page.goto(base + "/#program=" + str(program_id))
+        page.wait_for_url(base + "/login.html#program=" + str(program_id))
+        expect(page.locator("#login-lead")).to_have_text(
+            "Пользователей ещё нет: создайте администратора."
+        )
+        expect(page.locator("#login-form")).to_be_hidden()
+        expect(page.locator("#setup-form")).to_be_visible()
+
+        page.locator("#setup-login").fill("admin")
+        page.locator("#setup-name").fill("Анна Администраторова")
+        page.locator("#setup-password").fill("Пароль-админа-2026")
+        page.locator("#setup-confirm").fill("другой-пароль-2026")
+        page.locator("#setup-submit").click()
+        expect(page.locator("#login-error")).to_have_text("Пароли не совпадают.")
+        page.locator("#setup-confirm").fill("Пароль-админа-2026")
+        page.locator("#setup-submit").click()
+        # после входа возвращается адрес, с которого ушли на страницу входа
+        page.wait_for_url(base + "/#program=" + str(program_id))
+        expect(page.locator("#current-user")).to_have_text("Анна Администраторова")
+        expect(page.locator("#program-name")).to_have_text(PROGRAM["name"])
+        for button in ("#settings-button", "#users-button", "#logout-button"):
+            expect(page.locator(button)).to_be_visible()
+
+        # В базе — только хеши пароля и токена; cookie сеанса (HttpOnly)
+        # недоступен сценарию страницы.
+        sessions = _rows(prepared_schema, "SELECT `TokenHash` FROM `app_session`")
+        assert len(sessions) == 1 and re.fullmatch(r"[0-9a-f]{64}", sessions[0]["TokenHash"])
+        stored = _rows(
+            prepared_schema, "SELECT `PasswordHash` FROM `app_user` WHERE `Login` = 'admin'"
+        )
+        assert stored[0]["PasswordHash"].startswith("scrypt$")
+        cookie = next(c for c in page.context.cookies() if c["name"] == "de_session")
+        assert cookie["httpOnly"] is True and cookie["sameSite"] == "Strict"
+        assert "de_session" not in page.evaluate("document.cookie")
+        me = page.request.get(base + "/api/auth/me").json()
+        assert me["user"]["Name"] == "Анна Администраторова"
+        assert me["user"]["Role"] == "admin" and "PasswordHash" not in me["user"]
+
+        # Диалог «Пользователи…»: добавление редактора, повтор логина,
+        # изменение имени.
+        page.locator("#users-button").click()
+        users = page.locator("#users-dialog")
+        expect(users.locator(".users-table tbody tr")).to_have_count(1)
+        expect(users.locator(".users-table tbody tr")).to_contain_text("Анна Администраторова")
+        page.locator("#user-login").fill("editor")
+        page.locator("#user-name").fill("Борис Редакторов")
+        page.locator("#user-password").fill("Пароль-редактора-2026")
+        page.locator("#user-save").click()
+        expect(users.locator(".users-table tbody tr")).to_have_count(2)
+        editor_row = users.locator(".users-table tbody tr").nth(1)
+        expect(editor_row.locator("td")).to_contain_text(
+            ["editor", "Борис Редакторов", "редактор", time.strftime("%d.%m.%Y")]
+        )
+
+        page.locator("#user-login").fill("admin")
+        page.locator("#user-name").fill("Двойник")
+        page.locator("#user-password").fill("Пароль-двойника-2026")
+        page.locator("#user-save").click()
+        expect(users.locator(".field-error")).to_have_text("Логин 'admin' уже занят.")
+
+        editor_row.get_by_role("button", name="Изменить").click()
+        expect(users.locator("#user-login")).to_be_disabled()
+        expect(users.locator("#user-password")).to_have_attribute(
+            "placeholder", "оставьте пустым, чтобы не менять"
+        )
+        users.locator("#user-name").fill("Борис Ред.")
+        users.locator("#user-save").click()
+        expect(editor_row).to_contain_text("Борис Ред.")
+        expect(users.locator("#user-login")).to_be_enabled()
+        _close(users)
+
+        # Выход удаляет сеанс из базы; неверный пароль — сообщение.
+        page.locator("#logout-button").click()
+        page.wait_for_url(base + "/login.html")
+        assert _rows(prepared_schema, "SELECT `TokenHash` FROM `app_session`") == []
+        page.locator("#login").fill("admin")
+        page.locator("#password").fill("неверный-пароль")
+        page.locator("#login-submit").click()
+        expect(page.locator("#login-error")).to_have_text("Неверный логин или пароль.")
+
+        # Редактор работает с документацией, но не видит настроек,
+        # подключения к базе и управления пользователями.
+        page.locator("#password").fill("Пароль-редактора-2026")
+        page.locator("#login").fill("editor")
+        page.locator("#login-submit").click()
+        page.wait_for_url(base + "/")
+        expect(page.locator("#current-user")).to_have_text("Борис Ред.")
+        for button in ("#settings-button", "#users-button", "#setup-button"):
+            expect(page.locator(button)).to_be_hidden()
+        page.goto(base + "/#setup")
+        expect(page.locator("#current-user")).to_have_text("Борис Ред.")
+        expect(page.locator("#setup-dialog")).to_have_count(0)
+        expect(page.locator("#settings-button")).to_be_hidden()
+        for path in ("/api/settings", "/api/users"):
+            _session_api(page, base, "GET", path, status=403)
+        _session_api(page, base, "POST", "/api/users", {
+            "Login": "third", "Password": "Пароль-третьего-2026", "Name": "Третий",
+        }, status=403)
+        # автор статьи — имя вошедшего редактора
+        card = _session_api(page, base, "POST", "/api/docs", {
+            "ProgramID": program_id, "Kind": "user", "Section": "Общее",
+            "Title": "Статья редактора", "Slug": "e2e/editor", "Content": "Текст редактора.",
+        })
+        assert card["CreatedBy"] == "Борис Ред."
+
+        # Сеанс, удалённый из базы, перестаёт действовать: приложение
+        # возвращается на страницу входа, сохраняя адрес статьи.
+        _open_program(page, PROGRAM["name"])
+        _refresh_tree(page)
+        _open_article(page, "Статья редактора")
+        with prepared_schema.begin() as conn:
+            conn.execute(text("DELETE FROM `app_session`"))
+        _refresh_tree(page)
+        article_hash = f"#program={program_id}&kind=user&doc={card['ID']}"
+        page.wait_for_url(base + "/login.html" + article_hash)
+
+        # Администратор возвращается к той же статье.
+        page.locator("#login").fill("admin")
+        page.locator("#password").fill("Пароль-админа-2026")
+        page.locator("#login-submit").click()
+        page.wait_for_url(base + "/" + article_hash)
+        expect(page.locator("#view-pane .article__title")).to_have_text("Статья редактора")
+
+        # Удаление пользователя — с подтверждением; себя удалить нельзя.
+        page.locator("#users-button").click()
+        users = page.locator("#users-dialog")
+        expect(users.locator(".users-table tbody tr")).to_have_count(2)
+        users.locator(".users-table tbody tr").nth(1).get_by_role(
+            "button", name="Удалить"
+        ).click()
+        confirm = page.locator(".dialog", has_text="Удалить пользователя editor")
+        expect(confirm).to_contain_text("Его сеансы будут завершены.")
+        confirm.get_by_role("button", name="Удалить", exact=True).click()
+        expect(users.locator(".users-table tbody tr")).to_have_count(1)
+        users.locator(".users-table tbody tr").nth(0).get_by_role(
+            "button", name="Удалить"
+        ).click()
+        confirm = page.locator(".dialog", has_text="Удалить пользователя admin")
+        confirm.get_by_role("button", name="Удалить", exact=True).click()
+        expect(users.locator(".field-error")).to_have_text(
+            "Нельзя удалить собственную учётную запись."
+        )
+        assert _user_rows(prepared_schema) == ["admin"]
+        assert len(_rows(prepared_schema, "SELECT `TokenHash` FROM `app_session`")) == 1
+        _close(users)
+
+        # Настройки: вход включён, срок сеанса изменяется.
+        page.locator("#settings-button").click()
+        settings = page.locator(".dialog", has_text="Общий сервер и вход по паролю")
+        expect(settings.locator("#settings-auth")).to_be_checked()
+        hours = settings.get_by_label("Срок действия сеанса, часов (1–720)")
+        expect(hours).to_have_value("12")
+        hours.fill("8")
+        settings.get_by_role("button", name="Сохранить", exact=True).click()
+        expect(settings).to_have_count(0)
+        saved = page.request.get(base + "/api/settings").json()["settings"]
+        assert saved["auth.enabled"] is True and saved["auth.session_hours"] == 8
+
+        # Удалённый редактор войти не может.
+        page.locator("#logout-button").click()
+        page.wait_for_url(base + "/login.html")
+        page.locator("#login").fill("editor")
+        page.locator("#password").fill("Пароль-редактора-2026")
+        page.locator("#login-submit").click()
+        expect(page.locator("#login-error")).to_have_text("Неверный логин или пароль.")
+
+    def test_9_login_page_with_unreachable_database(
+        self, page, prepared_schema, offline_auth_server_url
+    ):
+        """Сценарий 9, база недоступна: страница входа сообщает об этом и
+        предлагает мастер подключения — им можно воспользоваться на самом
+        сервере (запросы браузера идут с 127.0.0.1)."""
+        base = offline_auth_server_url
+        test = make_test_config()
+        page.goto(base + "/")
+        page.wait_for_url(base + "/login.html")
+        expect(page.locator("#login-error")).to_contain_text("База данных недоступна")
+        expect(page.locator("#login-error")).to_contain_text("Вход невозможен")
+        expect(page.locator("#setup-button")).to_be_visible()
+
+        # вход при недоступной базе — сообщение вместо сеанса
+        page.locator("#login").fill("admin")
+        page.locator("#password").fill("Пароль-админа-2026")
+        page.locator("#login-submit").click()
+        expect(page.locator("#login-error")).to_contain_text("База данных недоступна")
+        expect(page.locator("#login-error")).not_to_contain_text("Вход невозможен")
+
+        page.locator("#setup-button").click()
+        wizard = page.locator("#setup-dialog")
+        expect(wizard).to_be_visible()
+        expect(wizard.get_by_role("button", name="✕")).to_be_visible()
+        expect(wizard.locator(".field-error")).to_contain_text("прочитать не удалось")
+        for label, value in (
+            ("Сервер базы данных", test.db_host),
+            ("Порт", str(test.db_port)),
+            ("Имя базы", test.db_name),
+            ("Пользователь базы", test.db_user),
+        ):
+            wizard.get_by_label(label, exact=True).fill(value)
+        wizard.get_by_role("button", name="Проверить соединение").click()
+        expect(wizard.locator(".setup-messages li").first).to_contain_text(
+            "Соединение установлено"
+        )
+        wizard.get_by_role("button", name="Сохранить и открыть").click()
+        # параметры сохранены, страница перезагружена: база на месте,
+        # пользователей нет — снова предложено создать администратора
+        expect(page.locator("#setup-form")).to_be_visible()
+        expect(page.locator("#login-lead")).to_have_text(
+            "Пользователей ещё нет: создайте администратора."
+        )
+        assert _api(base, "GET", "/api/health")["database"] == "ок"

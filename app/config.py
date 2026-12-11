@@ -35,6 +35,10 @@ GitHub хранятся только в этом файле и никогда н
 
     [limits]
     max_image_mb = 4          # максимальный размер скриншота
+
+    [auth]
+    enabled = false           # вход по паролю (шаг 9.1): обязателен для общего сервера
+    session_hours = 12        # срок действия сеанса после входа
 """
 from __future__ import annotations
 
@@ -44,7 +48,7 @@ import sys
 from dataclasses import dataclass, field, fields
 from pathlib import Path
 
-SECTIONS = ("server", "database", "user", "github", "changes", "limits")
+SECTIONS = ("server", "database", "user", "github", "changes", "limits", "auth")
 
 # Параметры, которые не возвращаются через API и не сохраняются в журнал.
 SECRET_PARAMS = frozenset({"database.password", "github.token"})
@@ -90,6 +94,10 @@ class Config:
 
     # [limits]
     limits_max_image_mb: int = 4
+
+    # [auth] — вход по паролю (шаг 9.1)
+    auth_enabled: bool = False
+    auth_session_hours: int = 12
 
     # где лежит файл, из которого прочитана конфигурация
     source_path: Path | None = field(default=None, repr=False)
@@ -243,7 +251,15 @@ def _field_to_param() -> dict[str, tuple[str, str]]:
         "changes_mode": ("changes", "mode"),
         "changes_max_text_length": ("changes", "max_text_length"),
         "limits_max_image_mb": ("limits", "max_image_mb"),
+        "auth_enabled": ("auth", "enabled"),
+        "auth_session_hours": ("auth", "session_hours"),
     }
+
+
+def param_to_field() -> dict[str, str]:
+    """Обратное соответствие "раздел.параметр" -> "имя поля" (для PUT /api/settings)."""
+    mapping = _field_to_param()
+    return {f"{section}.{param}": name for name, (section, param) in mapping.items()}
 
 
 def _convert(fld, key: str, raw: str):
@@ -280,6 +296,7 @@ def validate_config(cfg: Config) -> None:
     _check_int_range("github.request_timeout", cfg.github_request_timeout, 1, 600)
     _check_int_range("changes.max_text_length", cfg.changes_max_text_length, 1, 65535)
     _check_int_range("limits.max_image_mb", cfg.limits_max_image_mb, 1, 1024)
+    _check_int_range("auth.session_hours", cfg.auth_session_hours, 1, 24 * 30)
     if not cfg.server_host:
         raise ConfigError("Параметр server.host: адрес не может быть пустым")
     if not cfg.db_host:
@@ -310,3 +327,16 @@ def _check_int_range(key: str, value: int, low: int, high: int) -> None:
         raise ConfigError(
             f"Параметр {key}: ожидается число от {low} до {high}, получено {value}"
         )
+
+
+def is_loopback_host(host: str) -> bool:
+    """True, если адрес доступен только с этого компьютера (шаг 9.1).
+
+    Петлевые адреса: 127.0.0.0/8, localhost, ::1. Любой другой адрес
+    (0.0.0.0, адрес или имя компьютера в локальной сети) означает общий
+    сервер — для него нужен включённый вход по паролю.
+    """
+    value = (host or "").strip().strip("[]").lower()
+    if value in ("localhost", "::1"):
+        return True
+    return value.startswith("127.")

@@ -23,6 +23,8 @@ DEFAULT_DB_URL = "mysql+pymysql://root@127.0.0.1:3307/doceditor_test?charset=utf
 
 # Таблицы, которые создаёт приложение (очищаются перед каждым тестом).
 APP_TABLES = (
+    "app_session",
+    "app_user",
     "doc_change_entry",
     "documentation_revision",
     "documentation_image",

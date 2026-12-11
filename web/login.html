@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Вход — Documentation Editor</title>
+  <link rel="stylesheet" href="/css/app.css">
+</head>
+<body class="login-page">
+  <!-- Страница входа по паролю (шаг 9.1). Формы переключает js/login.js:
+       вход, создание первого администратора, подключение к базе. -->
+  <main class="login-card" aria-labelledby="login-title">
+    <h1 id="login-title">Documentation Editor</h1>
+    <p class="login-card__lead" id="login-lead">Вход по логину и паролю.</p>
+
+    <form id="login-form" class="form-grid login-form">
+      <label for="login">Логин</label>
+      <input type="text" id="login" autocomplete="username" required>
+      <label for="password">Пароль</label>
+      <input type="password" id="password" autocomplete="current-password" required>
+      <button type="submit" class="btn btn--primary form-grid__control" id="login-submit">Войти</button>
+    </form>
+
+    <form id="setup-form" class="form-grid login-form" hidden>
+      <label for="setup-login">Логин</label>
+      <input type="text" id="setup-login" autocomplete="username" required>
+      <label for="setup-name">Имя</label>
+      <input type="text" id="setup-name" autocomplete="name" required>
+      <label for="setup-password">Пароль</label>
+      <input type="password" id="setup-password" autocomplete="new-password" required>
+      <label for="setup-confirm">Ещё раз</label>
+      <input type="password" id="setup-confirm" autocomplete="new-password" required>
+      <button type="submit" class="btn btn--primary form-grid__control" id="setup-submit"
+              >Создать администратора</button>
+    </form>
+
+    <p class="field-error" id="login-error" role="alert"></p>
+    <button type="button" class="btn" id="setup-button" hidden
+            title="Мастер подключения к базе данных (шаг 6.2)">Подключение к базе…</button>
+  </main>
+
+  <script type="module" src="/js/login.js"></script>
+</body>
+</html>

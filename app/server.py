@@ -1,13 +1,24 @@
 """Приложение FastAPI: статические файлы, защита, /api/health.
 
-Безопасность локального сервера:
-    * сервер слушает только 127.0.0.1 и отвечает лишь на запросы,
-      у которых заголовок Host — 127.0.0.1, localhost или [::1];
-      запрос с посторонним Host получает 403;
+Безопасность сервера:
+    * без входа по паролю (auth.enabled = false, значение по умолчанию)
+      сервер слушает только 127.0.0.1 и отвечает лишь на запросы, у
+      которых заголовок Host — 127.0.0.1, localhost или [::1]; запрос
+      с посторонним Host получает 403;
+    * с включённым входом (общий сервер в локальной сети, шаг 9.1)
+      проверка Host не применяется — к серверу обращаются по адресу или
+      имени компьютера, — а запросы к /api/* без действующего сеанса
+      получают 401, кроме /api/health и /api/auth/*;
+    * если при включённом входе база недоступна, сеанс сверить нельзя:
+      запрос считается анонимным, состояние сервера, вход и мастер
+      подключения остаются доступны, остальные запросы получают 503.
+      Мастером в этом случае можно пользоваться с самого сервера
+      (app/api/setup.py) — там, где лежит config.ini;
     * CORS не настроен (запросы с других источников не выполняются);
     * запросы, изменяющие данные (POST, PUT, DELETE, PATCH), принимаются
       только с заголовком X-Requested-With: XMLHttpRequest — их ставит
-      интерфейс приложения, а посторонние страницы не могут.
+      интерфейс приложения, а посторонние страницы не могут (вход по
+      куки с другого сайта так же блокируется).
 """
 from __future__ import annotations
 
@@ -19,6 +30,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from app import __version__
+from app.api import auth as auth_api
 from app.api import changes as changes_api
 from app.api import docs as docs_api
 from app.api import images as images_api
@@ -29,11 +41,19 @@ from app.api import setup as setup_api
 from app.api import sources as sources_api
 from app.config import Config
 from app.db import DatabaseError, check_connection, fetchone
+from app.services import auth as auth_service
 from app.services import changes as changes_service
 from app.services import docs as docs_service
 
 ALLOWED_HOSTS = frozenset({"127.0.0.1", "localhost", "[::1]", "::1"})
 MUTATING_METHODS = frozenset({"POST", "PUT", "DELETE", "PATCH"})
+
+# Адреса, доступные без сеанса при включённом входе (шаг 9.1):
+# состояние сервера и вход / создание первого администратора.
+PUBLIC_API_PREFIXES = ("/api/health", "/api/auth/")
+# Мастер подключения при недоступной базе остаётся доступен запросам —
+# права решает сам обработчик (app/api/setup.py).
+SETUP_API_PREFIX = "/api/setup/"
 
 
 def project_root() -> Path:
@@ -79,12 +99,19 @@ def _check_image_limit(cfg: Config) -> None:
 
 
 async def _security_middleware(request: Request, call_next):
-    """Проверка Host и X-Requested-With перед обработкой запроса."""
+    """Проверка Host, X-Requested-With и сеанса перед обработкой запроса.
+
+    Пользователь действующего сеанса (или None) кладётся в
+    ``request.state.user`` — его читают обработчики и подпись автора.
+    """
+    cfg: Config = request.app.state.config
     host = (request.headers.get("host") or "").split(":", 1)[0].lower()
     raw_host = (request.headers.get("host") or "").lower()
     if raw_host.startswith("["):  # IPv6-адрес в скобках: отрезаем порт вместе со скобкой
         host = raw_host.split("]", 1)[0] + "]"
-    if host not in ALLOWED_HOSTS:
+    # С включённым входом проверка Host не нужна: к общему серверу
+    # обращаются по адресу или имени компьютера в локальной сети.
+    if not cfg.auth_enabled and host not in ALLOWED_HOSTS:
         return _error_response(
             403, "Доступ разрешён только с этого компьютера (127.0.0.1)."
         )
@@ -94,6 +121,52 @@ async def _security_middleware(request: Request, call_next):
                 403,
                 "Запросы, изменяющие данные, выполняются только интерфейсом "
                 "приложения (заголовок X-Requested-With).",
+            )
+    path = request.url.path
+    if path.startswith("/api/"):
+        unchecked = False
+        try:
+            user = auth_service.resolve_session(
+                request.cookies.get(auth_service.COOKIE_NAME)
+            )
+        except DatabaseError as exc:
+            # Без входа недоступная база не мешает запросам: подпись
+            # автора берётся из user.name, состояние базы видно в /api/health.
+            # С входом сеанс сверить невозможно: запрос считается анонимным.
+            # Состояние сервера, вход и мастер подключения остаются доступны
+            # (базу можно поправить), остальное получает 503.
+            user = None
+            unchecked = True
+            if (
+                cfg.auth_enabled
+                and not path.startswith(PUBLIC_API_PREFIXES)
+                and not path.startswith(SETUP_API_PREFIX)
+            ):
+                return _error_response(503, f"База данных недоступна: {exc}")
+            request.state.session_unchecked = True
+        request.state.user = user
+        if (
+            cfg.auth_enabled
+            and user is None
+            and path.startswith(SETUP_API_PREFIX)
+            and not unchecked
+        ):
+            # Cookie нет — сеанс с базой не сверялся. Недоступна ли база,
+            # узнаём пробой: тогда мастер доходит до обработчика.
+            unchecked = check_connection() is None
+            if unchecked:
+                request.state.session_unchecked = True
+        if (
+            cfg.auth_enabled
+            and user is None
+            and not path.startswith(PUBLIC_API_PREFIXES)
+            and not (unchecked and path.startswith(SETUP_API_PREFIX))
+        ):
+            # Мастер подключения при недоступной базе доходит до обработчика:
+            # права решает он (app/api/setup.py) — им можно пользоваться
+            # на самом сервере.
+            return _error_response(
+                401, "Требуется вход: откройте страницу входа и войдите по паролю."
             )
     return await call_next(request)
 
@@ -119,7 +192,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     app.middleware("http")(_security_middleware)
 
     @app.get("/api/health")
-    def health():
+    def health(request: Request):
         """Версия приложения и состояние соединения с базой."""
         state = check_connection()
         if state is None:
@@ -133,11 +206,17 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             "version": __version__,
             "database": db_state,
             "server_version": server_version,
-            "user": cfg.user_name,
+            "user": auth_api.author_name(request),
         }
 
     # API настроек (шаг 1.2): чтение и сохранение config.ini.
+    # С включённым входом настройки доступны только администратору (9.1).
     app.include_router(settings_api.router)
+
+    # API входа по паролю и пользователей (шаг 9.1): сеансы, первый
+    # администратор, управление пользователями.
+    app.include_router(auth_api.router)
+    app.include_router(auth_api.users_router)
 
     # API мастера первого запуска (шаг 6.2): проверка соединения
     # и сохранение параметров подключения без правки config.ini вручную.
@@ -187,4 +266,12 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     return app
 
 
-__all__ = ["ALLOWED_HOSTS", "MUTATING_METHODS", "create_app", "project_root", "web_dir"]
+__all__ = [
+    "ALLOWED_HOSTS",
+    "MUTATING_METHODS",
+    "PUBLIC_API_PREFIXES",
+    "SETUP_API_PREFIX",
+    "create_app",
+    "project_root",
+    "web_dir",
+]

@@ -6,23 +6,43 @@
 Изменение настроек базы пересоздаёт соединение. Проверка соединения по
 указанным параметрам — в мастере первого запуска (шаг 6.2,
 app/api/setup.py: POST /api/setup/check и POST /api/setup/save).
+
+Вход по паролю (шаг 9.1): с включённым входом настройки читает и меняет
+только администратор. Правила сохранения: внешний адрес сервера
+(``server.host`` не петлевой) требует включённого входа; включить вход
+можно только когда в базе есть хотя бы один пользователь.
 """
 from __future__ import annotations
 
+from dataclasses import fields
 from typing import Any
 
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
-from app.config import Config, ConfigError, save_config, validate_config
+from app.api.auth import admin_required
+from app.config import (
+    FALSE_VALUES,
+    TRUE_VALUES,
+    Config,
+    ConfigError,
+    is_loopback_host,
+    param_to_field,
+    save_config,
+    validate_config,
+)
 from app.db import DatabaseError, reset_engine
+from app.services import auth as auth_service
 from app.services import changes as changes_service
 
 router = APIRouter(prefix="/api/settings", tags=["settings"])
 
 # Какие значения можно передавать в PUT /api/settings (плоские ключи).
 EDITABLE_KEYS = frozenset(Config().to_dict(mask_secrets=False).keys())
+
+# Типы полей Config по имени поля: приведение значений из запроса.
+_FIELD_TYPES = {fld.name: fld.type for fld in fields(Config)}
 
 
 class SettingsPayload(BaseModel):
@@ -31,51 +51,58 @@ class SettingsPayload(BaseModel):
     settings: dict[str, Any]
 
 
+def _convert_update(key: str, field_name: str, value: Any):
+    """Привести значение из запроса к типу поля Config.
+
+    Поднимает ConfigError с именем параметра, если значение нельзя
+    привести (числом должен быть число, логическим — true/false).
+    """
+    label = f"Параметр {key}"
+    field_type = _FIELD_TYPES[field_name]
+    if field_type == "int":
+        try:
+            return int(value)
+        except (TypeError, ValueError):
+            raise ConfigError(
+                f"{label}: ожидается целое число, получено {value!r}"
+            ) from None
+    if field_type == "bool":
+        if isinstance(value, bool):
+            return value
+        low = str(value).strip().lower()
+        if low in TRUE_VALUES:
+            return True
+        if low in FALSE_VALUES:
+            return False
+        raise ConfigError(f"{label}: ожидается true/false, получено {value!r}")
+    if value is None:
+        raise ConfigError(f"{label}: значение не задано")
+    return value
+
+
 def apply_updates(cfg: Config, updates: dict[str, Any]) -> None:
     """Применить плоские обновления к объекту Config.
 
+    Ключи — «раздел.параметр» из config.ini; соответствие с полями
+    Config одно для чтения файла и API (``config.param_to_field``), поэтому
+    новый параметр настройки не требует правки здесь.
     Поднимает ConfigError с именем параметра при неизвестном ключе
     или недопустимом значении.
     """
-    param_map = {
-        "server.host": "server_host",
-        "server.port": "server_port",
-        "server.open_browser": "server_open_browser",
-        "database.host": "db_host",
-        "database.port": "db_port",
-        "database.name": "db_name",
-        "database.user": "db_user",
-        "database.password": "db_password",
-        "database.charset": "db_charset",
-        "database.time_zone": "db_time_zone",
-        "database.pool_size": "db_pool_size",
-        "user.name": "user_name",
-        "github.token": "github_token",
-        "github.api_base": "github_api_base",
-        "github.request_timeout": "github_request_timeout",
-        "changes.mode": "changes_mode",
-        "changes.max_text_length": "changes_max_text_length",
-        "limits.max_image_mb": "limits_max_image_mb",
-    }
+    param_map = param_to_field()
     for key, value in updates.items():
         if key not in param_map:
             raise ConfigError(f"Неизвестный параметр настройки: {key}")
         field_name = param_map[key]
-        if field_name in ("server_port", "db_port", "db_pool_size") and value is not None:
-            try:
-                value = int(value)
-            except (TypeError, ValueError):
-                raise ConfigError(
-                    f"Параметр {key}: ожидается целое число, получено {value!r}"
-                ) from None
-        if field_name == "server_open_browser" and isinstance(value, str):
-            value = value.strip().lower() in ("1", "true", "yes", "on", "да")
-        setattr(cfg, field_name, value)
+        setattr(cfg, field_name, _convert_update(key, field_name, value))
 
 
 @router.get("")
 def get_settings(request: Request):
-    """Текущие настройки; секреты скрыты."""
+    """Текущие настройки; секреты скрыты. Только администратор (шаг 9.1)."""
+    denied = admin_required(request)
+    if denied is not None:
+        return denied
     cfg: Config = request.app.state.config
     return {"settings": cfg.to_dict(mask_secrets=True), "config_path": str(cfg.source_path or "")}
 
@@ -83,6 +110,9 @@ def get_settings(request: Request):
 @router.put("")
 def put_settings(payload: SettingsPayload, request: Request):
     """Сохранить настройки в config.ini и пересоздать соединение с базой."""
+    denied = admin_required(request)
+    if denied is not None:
+        return denied
     cfg: Config = request.app.state.config
     updates = dict(payload.settings)
     # Пустое значение секретного параметра — «оставить прежнее».
@@ -99,6 +129,32 @@ def put_settings(payload: SettingsPayload, request: Request):
         validate_config(candidate)
     except ConfigError as exc:
         return JSONResponse(status_code=400, content={"detail": str(exc)})
+    # Общий сервер в локальной сети без входа по паролю открыт всем
+    # желающим в сети — как и запуск с внешним адресом в main.py.
+    if not is_loopback_host(candidate.server_host) and not candidate.auth_enabled:
+        return JSONResponse(
+            status_code=409,
+            content={
+                "detail": "Для внешнего адреса сервера включите вход по паролю "
+                "(auth.enabled = true), иначе сервер доступен всем "
+                "компьютерам сети без защиты."
+            },
+        )
+    auth_turning_on = candidate.auth_enabled and not cfg.auth_enabled
+    if auth_turning_on:
+        try:
+            users = auth_service.user_count()
+        except DatabaseError as exc:
+            return JSONResponse(status_code=500, content={"detail": str(exc)})
+        if users == 0:
+            return JSONResponse(
+                status_code=409,
+                content={
+                    "detail": "Нельзя включить вход по паролю, пока нет ни одного "
+                    "пользователя: сначала создайте администратора командой "
+                    "user-add или в диалоге «Пользователи…»."
+                },
+            )
     try:
         save_config(candidate.source_path, candidate)
     except OSError as exc:
@@ -116,8 +172,14 @@ def put_settings(payload: SettingsPayload, request: Request):
         db_state = "ок"
     except DatabaseError as exc:
         db_state = str(exc)
+    note = "Настройки сохранены. При недоступной базе проверьте параметры."
+    if auth_turning_on:
+        note = (
+            "Вход по паролю включён: откройте страницу приложения и войдите "
+            "по логину и паролю."
+        )
     return {
         "settings": candidate.to_dict(mask_secrets=True),
         "database": db_state,
-        "note": "Настройки сохранены. При недоступной базе проверьте параметры.",
+        "note": note,
     }

@@ -9,8 +9,15 @@
     * как и остальные обработчики, меняющие состояние, /api/setup/save
       и /api/setup/check выполняются только с заголовком X-Requested-With
       (проверка в middleware сервера);
-    * сервер отвечает только на запросы с 127.0.0.1/localhost;
+    * без входа по паролю сервер отвечает только на запросы
+      с 127.0.0.1/localhost; с включённым входом (шаг 9.1) мастер
+      подключения доступен только администратору;
     * пароль базы в ответах не возвращается и в журнал не пишется.
+
+Мастер меняет только параметры подключения (и подпись автора, порт
+сервера, если они заполнены); остальные настройки — токен GitHub, режим
+изменений, пределы — сохраняются как были (исправление по итогам
+проверки шага 6.2).
 
 Пустой пароль в запросе означает «оставить прежний» — так же, как
 в PUT /api/settings (app/api/settings.py): интерфейс мастера не показывает
@@ -18,12 +25,15 @@
 """
 from __future__ import annotations
 
+from dataclasses import replace
+
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from sqlalchemy import create_engine, text
 from sqlalchemy.exc import SQLAlchemyError
 
+from app.api.auth import admin_required, is_local_peer
 from app.config import Config, ConfigError, save_config, validate_config
 from app.db import DatabaseError, build_url, reset_engine, translate_db_error
 from app.services import changes as changes_service
@@ -39,6 +49,8 @@ REQUIRED_TABLES = (
     "documentation_image",
     "doc_change_entry",
     "program_repo",
+    "app_user",
+    "app_session",
 )
 
 # Временная таблица для проверки права создавать таблицы в базе.
@@ -67,8 +79,11 @@ def make_candidate(cfg: Config, payload: SetupPayload) -> Config:
     """Собрать проверяемую конфигурацию: параметры мастера поверх текущей.
 
     Пустой пароль означает «оставить прежний» (см. докстринг модуля).
+    Остальные настройки берутся из текущей конфигурации как есть: токен
+    GitHub, режим изменений, пределы, адрес сервера и вход по паролю
+    мастер не трогает (исправление по итогам проверки шага 6.2, шаг 9.1).
     """
-    candidate = Config()
+    candidate = replace(cfg)
     candidate.source_path = cfg.source_path
     candidate.db_host = payload.host.strip() or candidate.db_host
     candidate.db_port = payload.port
@@ -152,9 +167,38 @@ def _probe_create(conn) -> bool:
         return False
 
 
+def setup_admin_required(request: Request) -> JSONResponse | None:
+    """Ответ 403, если мастер подключения недоступен запросу, иначе None.
+
+    Мастер доступен администратору. Исключение — недоступная база при
+    включённом входе: сеанс сверить нельзя (app/server.py помечает запрос
+    ``session_unchecked``), и тогда мастером можно воспользоваться с самого
+    сервера, где лежит config.ini, — у человека за этим компьютером и так
+    есть доступ к файлу настройки. Удалённые запросы получают отказ.
+    """
+    denied = admin_required(request)
+    if denied is None:
+        return None
+    if not getattr(request.state, "session_unchecked", False):
+        return denied
+    if is_local_peer(request):
+        return None
+    return JSONResponse(
+        status_code=403,
+        content={
+            "detail": "База данных недоступна, а вход проверить нельзя. "
+                      "Подключение к базе настраивается на самом сервере, "
+                      "где запущено приложение."
+        },
+    )
+
+
 @router.post("/check")
 def check_connection_params(payload: SetupPayload, request: Request):
     """Проверить параметры соединения, не сохраняя их в config.ini."""
+    denied = setup_admin_required(request)
+    if denied is not None:
+        return denied
     cfg: Config = request.app.state.config
     candidate = make_candidate(cfg, payload)
     try:
@@ -173,6 +217,9 @@ def save_connection_params(payload: SetupSavePayload, request: Request):
     подпись автора (user.name) — разные вещи: имя автора берётся из
     поля мастера, если оно заполнено.
     """
+    denied = setup_admin_required(request)
+    if denied is not None:
+        return denied
     cfg: Config = request.app.state.config
     candidate = make_candidate(cfg, payload)
     if payload.user_name.strip():
@@ -219,4 +266,4 @@ def save_connection_params(payload: SetupSavePayload, request: Request):
 
 
 __all__ = ["REQUIRED_TABLES", "SetupPayload", "SetupSavePayload", "make_candidate",
-           "probe_database", "router"]
+           "probe_database", "router", "setup_admin_required"]

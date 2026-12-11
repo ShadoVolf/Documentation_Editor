@@ -42,6 +42,7 @@ hiddenimports = (
         "app.server",
         "app.api.settings",
         "app.api.setup",       # мастер первого запуска (шаг 6.2)
+        "app.api.auth",        # вход по паролю и пользователи (шаг 9.1)
     ]
 )
 

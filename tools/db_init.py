@@ -6,7 +6,7 @@
 Что делает:
     1. Проверяет, что таблицы программ `programs_type` и `programs_changes`
        существуют и содержат нужные столбцы (ID, ProgramID, Text, Date).
-    2. Создаёт пять новых таблиц из sql/001_init.sql.
+    2. Создаёт семь новых таблиц из sql/001_init.sql.
     3. Если таблица `documentation` уже создана модулем Documentation из
        DashBoard (старая схема: уникальный ключ только по Slug) — добавляет
        недостающие столбцы и заменяет уникальный ключ на (ProgramID, Kind, Slug).
@@ -21,6 +21,7 @@
 from __future__ import annotations
 
 import argparse
+import re
 import sys
 from pathlib import Path
 
@@ -57,6 +58,13 @@ NEW_TABLES = (
     "documentation_revision",
     "doc_change_entry",
     "program_repo",
+    "app_user",
+    "app_session",
+)
+
+# Имя таблицы в начале оператора CREATE из sql/001_init.sql.
+_TABLE_NAME_RE = re.compile(
+    r"^\s*CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?`?(\w+)`?", re.IGNORECASE
 )
 
 
@@ -164,10 +172,22 @@ def upgrade_documentation_table(conn) -> list[str]:
 
 
 def create_new_tables(conn) -> list[str]:
-    """Создать недостающие таблицы приложения. Возвращает список созданных."""
+    """Создать недостающие таблицы приложения.
+
+    Возвращает таблицы из NEW_TABLES, существующие после выполнения
+    (созданные сейчас и имевшиеся раньше).
+
+    Операторы CREATE пропускаются для таблиц, которые уже есть: сервер
+    вызывает инициализацию при каждом запуске, а повторный CREATE (даже с
+    IF NOT EXISTS) требует права CREATE — у пользователя базы без этого
+    права сервер с готовыми таблицами должен работать.
+    """
     created: list[str] = []
     statements = read_statements(INIT_SQL)
     for statement in statements:
+        match = _TABLE_NAME_RE.match(statement)
+        if match and table_exists(conn, match.group(1)):
+            continue
         conn.execute(text(statement))
     conn.commit()
     for table in NEW_TABLES:

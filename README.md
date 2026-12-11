@@ -105,8 +105,11 @@ pyinstaller build/DocumentationEditor.spec --noconfirm
 
 ## Документация
 
+- [docs/user-guide.md](docs/user-guide.md) — руководство пользователя: статьи, разметка, скриншоты, история обновлений, импорт из GitHub.
+- [docs/admin-guide.md](docs/admin-guide.md) — руководство администратора: установка, `config.ini`, права пользователя базы, инициализация, резервное копирование, сборка exe.
+- [docs/e2e-checklist.md](docs/e2e-checklist.md) — чек-лист сквозной проверки сценариев (шаг 7.2).
+- [docs/acceptance-v1.md](docs/acceptance-v1.md) — чек-лист приёмки версии 1.0 (приложение A плана).
 - [docs/architecture.md](docs/architecture.md) — архитектура приложения и принятые решения.
-- [docs/admin-guide.md](docs/admin-guide.md) — установка, `config.ini`, права пользователя базы, инициализация, резервное копирование.
 - [docs/plan-progress.md](docs/plan-progress.md) — статус шагов плана.
 
 ## Безопасность локального сервера

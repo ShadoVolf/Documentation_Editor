@@ -217,3 +217,33 @@ def test_validate_rejects_bad_mode():
     cfg = Config(changes_mode="wrong")
     with pytest.raises(ConfigError, match="changes.mode"):
         validate_config(cfg)
+
+
+def test_inline_comments_are_stripped(tmp_path: Path):
+    """Комментарий после значения не попадает в значение (шаг 7.2).
+
+    config.example.ini поставляется с пояснениями рядом со значениями;
+    при копировании в config.ini они не должны ломать имя пользователя,
+    пароль и режим записей.
+    """
+    path = tmp_path / "config.ini"
+    path.write_text(
+        "[server]\n"
+        "port = 8097      # порт приложения\n"
+        "[database]\n"
+        "host = 127.0.0.1\n"
+        "port = 3306\n"
+        "name = dashboard\n"
+        "user = doceditor\n"
+        "password = secret   # пароль — только здесь\n"
+        "[user]\n"
+        "name = Автор          # имя для подписи статей\n"
+        "[changes]\n"
+        "mode = confirm        # confirm или auto\n",
+        encoding="utf-8",
+    )
+    cfg, _ = load_config(path)
+    assert cfg.user_name == "Автор"
+    assert cfg.db_password == "secret"
+    assert cfg.changes_mode == "confirm"
+    assert cfg.server_port == 8097

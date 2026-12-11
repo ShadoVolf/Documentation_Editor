@@ -1,0 +1,379 @@
+"""Клиент GitHub API (шаг 5.2, раздел 8.2 плана).
+
+Библиотека `httpx`, две операции REST API:
+
+* получение дерева репозитория —
+  `GET /repos/{owner}/{repo}/git/trees/{branch}?recursive=1`; при
+  `truncated = true` (больше 100 000 элементов или 7 МБ) дерево
+  дочитывается по папкам;
+* получение содержимого файла —
+  `GET /repos/{owner}/{repo}/contents/{path}?ref={branch}` с заголовком
+  `Accept: application/vnd.github.raw+json` (raw-медиатип обязателен
+  для файлов от 1 до 100 МБ; файлы свыше 100 МБ API не отдаёт —
+  клиент возвращает ошибку, импорт пропускает такой файл).
+
+Ограничения, которые клиент обрабатывает сам (раздел 8.2):
+
+* лимит запросов (60/час без токена, 5 000/час с токеном): при ответе
+  403/429 читается заголовок `X-RateLimit-Reset`, клиент ждёт до
+  времени сброса и повторяет запрос — не более трёх ожиданий, затем
+  понятная ошибка;
+* ошибки сети и тайм-аут (по умолчанию 20 секунд из config.ini):
+  до трёх повторов с паузой;
+* коды 404/401/403 переводятся в сообщения на русском языке
+  («репозиторий не найден», «нет прав доступа», «токен отклонён»).
+
+Токен передаётся только в заголовке `Authorization` и нигде не
+сохраняется. Заголовки запроса: `Authorization` (при заданном токене),
+`User-Agent` (GitHub отклоняет запросы без него) и `X-GitHub-Api-Version`.
+
+Тесты (`tests/test_github_client.py`) выполняются на сохранённых
+ответах API через `httpx.MockTransport` — доступа в интернет не нужно.
+"""
+from __future__ import annotations
+
+import time
+from dataclasses import dataclass
+from urllib.parse import quote
+
+import httpx
+
+# Версия API, сверяется с документацией GitHub (раздел 8.2 плана).
+API_VERSION = "2022-11-28"
+
+# Имя в заголовке User-Agent: GitHub требует непустой агент.
+USER_AGENT = "DocumentationEditor/1.0"
+
+# Число повторов: ожидание сброса лимита и ошибки сети.
+MAX_RETRIES = 3
+
+# Пауза между повторами при ошибках сети, секунды.
+NETWORK_RETRY_DELAY = 0.5
+
+# Файл больше 100 МБ содержимым не отдаётся (раздел 8.2).
+MAX_FILE_SIZE = 100 * 1024 * 1024
+
+# Ожидание сброса лимита больше часа не выполняется: скорее всего,
+# заголовок повреждён — сразу ошибка вместо часа блокировки.
+MAX_RATE_WAIT = 3700
+
+
+class GitHubError(Exception):
+    """Ошибка обращения к GitHub API с сообщением на русском языке.
+
+    `status` — код ответа, который возвращается пользователю:
+    404 (не найдено), 403 (нет прав), 429 (лимит), 502 (сеть/сервер).
+    """
+
+    def __init__(self, message: str, status: int = 502):
+        super().__init__(message)
+        self.status = status
+
+
+@dataclass(frozen=True)
+class TreeEntry:
+    """Файл или папка из дерева репозитория.
+
+    `size` заполнен только для файлов (блобов); дерево использует его,
+    чтобы пропустить файлы больше 100 МБ до загрузки.
+    """
+
+    path: str
+    sha: str
+    is_dir: bool
+    size: int = 0
+
+
+class GitHubClient:
+    """Обёртка над двумя операциями GitHub API с повторами и лимитами.
+
+    `transport` (httpx.MockTransport) подставляется тестами; `sleeper`
+    и `now` — заменяются тестами, чтобы не ждать сброса лимита по-настоящему.
+    """
+
+    def __init__(
+        self,
+        token: str = "",
+        api_base: str = "https://api.github.com",
+        timeout: float = 20.0,
+        transport: httpx.BaseTransport | None = None,
+        sleeper=None,
+        now=None,
+    ):
+        self._token = (token or "").strip()
+        base = (api_base or "https://api.github.com").rstrip("/")
+        self._client = httpx.Client(
+            base_url=base,
+            timeout=timeout,
+            transport=transport,
+            headers=self._headers(),
+        )
+        self._sleep = sleeper if sleeper is not None else time.sleep
+        self._now = now if now is not None else time.time
+
+    # ------------------------------------------------------------------
+    # Заголовки и низкоуровневый запрос
+    # ------------------------------------------------------------------
+    def _headers(self) -> dict[str, str]:
+        headers = {
+            "User-Agent": USER_AGENT,
+            "X-GitHub-Api-Version": API_VERSION,
+            "Accept": "application/vnd.github+json",
+        }
+        if self._token:
+            headers["Authorization"] = f"Bearer {self._token}"
+        return headers
+
+    def _request(
+        self, method: str, path: str, *, accept: str | None = None, params: dict | None = None
+    ) -> httpx.Response:
+        """Запрос с повторами: лимит запросов и ошибки сети.
+
+        При 403/429 с исчерпанным лимитом (`X-RateLimit-Remaining = 0`
+        или код 429) клиент ждёт до `X-RateLimit-Reset` и повторяет
+        запрос; не более трёх ожиданий. Ошибки сети повторяются
+        с паузой до трёх раз. Остальные коды переводятся в GitHubError.
+        """
+        headers = {"Accept": accept} if accept else None
+        rate_waits = 0
+        network_tries = 0
+        while True:
+            try:
+                response = self._client.request(method, path, params=params, headers=headers)
+            except httpx.TransportError as exc:  # сеть и тайм-ауты — повтор
+                network_tries += 1
+                if network_tries >= MAX_RETRIES:
+                    raise GitHubError(
+                        f"Не удалось соединиться с GitHub: {exc}. "
+                        "Проверьте подключение к сети.",
+                        status=502,
+                    ) from exc
+                self._sleep(NETWORK_RETRY_DELAY * network_tries)
+                continue
+            if response.status_code in (403, 429):
+                reset = _header_int(response, "x-ratelimit-reset")
+                remaining = _header_int(response, "x-ratelimit-remaining")
+                is_rate_limit = response.status_code == 429 or remaining == 0
+                if is_rate_limit and reset is not None and rate_waits < MAX_RETRIES:
+                    wait = reset - self._now()
+                    if wait <= 0:
+                        wait = 1.0
+                    if wait > MAX_RATE_WAIT:
+                        raise GitHubError(
+                            "Превышен лимит запросов GitHub, время сброса недоступно. "
+                            "Повторите позже.",
+                            status=429,
+                        )
+                    rate_waits += 1
+                    self._sleep(wait)
+                    continue
+                if rate_waits >= MAX_RETRIES:
+                    raise GitHubError(
+                        "Превышен лимит запросов GitHub: сброс лимита не помог. "
+                        "Повторите импорт позже.",
+                        status=429,
+                    )
+                raise _http_error(response)
+            if response.status_code == 404:
+                raise GitHubError(
+                    "Репозиторий, ветка или файл не найдены. Проверьте владельца, "
+                    "имя репозитория, ветку и папку источника.",
+                    status=404,
+                )
+            if response.status_code in (401, 403):
+                raise _http_error(response)
+            if response.status_code >= 500:
+                network_tries += 1
+                if network_tries >= MAX_RETRIES:
+                    raise GitHubError(
+                        f"Сервер GitHub ответил ошибкой {response.status_code}. "
+                        "Повторите позже.",
+                        status=502,
+                    )
+                self._sleep(NETWORK_RETRY_DELAY)
+                continue
+            return response
+
+    # ------------------------------------------------------------------
+    # Дерево репозитория
+    # ------------------------------------------------------------------
+    def get_tree(self, owner: str, repo: str, branch: str) -> list[TreeEntry]:
+        """Дерево ветки рекурсивно; при `truncated` — дочитка по папкам.
+
+        Ответ обрезается при 100 000 элементов или 7 МБ. Тогда папки
+        верхнего уровня запрашиваются по отдельности по их sha из
+        частичного ответа (дерево папки тоже может обрезаться — тогда
+        спуск на уровень глубже, не более `_MAX_TREE_DEPTH` уровней).
+        """
+        owner, repo = _clean_segment(owner), _clean_segment(repo)
+        branch = _clean_branch(branch)
+        url = f"/repos/{owner}/{repo}/git/trees/{quote(branch, safe='')}"
+        response = self._request("GET", url, params={"recursive": "1"})
+        payload = response.json()
+        entries = _parse_tree(payload)
+        truncated = bool(payload.get("truncated"))
+        if not truncated:
+            return entries
+        # Обрезанное дерево: папки запрашиваются по отдельности по sha.
+        result: dict[str, TreeEntry] = {entry.path: entry for entry in entries if not entry.is_dir}
+        folders = [entry for entry in entries if entry.is_dir]
+        for folder in folders:
+            self._add_subtree(owner, repo, folder, result, depth=1)
+        return list(result.values())
+
+    def _add_subtree(
+        self, owner: str, repo: str, folder: TreeEntry, result: dict[str, TreeEntry], depth: int
+    ) -> None:
+        """Добавить содержимое папки из обрезанного дерева.
+
+        Запрашивается дерево объекта папки (`git/trees/{sha}`) с
+        рекурсией: не обрезанный ответ содержит все файлы папки целиком;
+        если и он обрезан — спуск в подпапки по их sha, глубина
+        ограничена `_MAX_TREE_DEPTH`.
+        """
+        if depth > _MAX_TREE_DEPTH:
+            return
+        url = f"/repos/{owner}/{repo}/git/trees/{quote(folder.sha, safe='')}"
+        response = self._request("GET", url, params={"recursive": "1"})
+        payload = response.json()
+        for entry in _parse_tree(payload):
+            if not entry.is_dir:
+                result[entry.path] = entry
+        if not payload.get("truncated"):
+            return
+        for entry in _parse_tree(payload):
+            if entry.is_dir:
+                self._add_subtree(owner, repo, entry, result, depth + 1)
+
+    # ------------------------------------------------------------------
+    # Содержимое файла и коммит ветки
+    # ------------------------------------------------------------------
+    def get_file(self, owner: str, repo: str, path: str, branch: str, size_hint: int = 0) -> bytes:
+        """Содержимое файла в raw-медиатипе (исходные байты).
+
+        `size_hint` — размер из дерева; файл больше 100 МБ не запрашивается:
+        API его не отдаёт (раздел 8.2), клиент возвращает ошибку со
+        сообщением для пропуска файла при импорте.
+        """
+        if size_hint > MAX_FILE_SIZE:
+            raise GitHubError(
+                f"Файл {path} больше 100 МБ ({size_hint} байт): GitHub не отдаёт "
+                "его содержимое, файл будет пропущен.",
+                status=413,
+            )
+        owner, repo = _clean_segment(owner), _clean_segment(repo)
+        branch = _clean_branch(branch)
+        quoted = quote(path.lstrip("/"), safe="/")
+        url = f"/repos/{owner}/{repo}/contents/{quoted}"
+        response = self._request(
+            "GET", url, params={"ref": branch}, accept="application/vnd.github.raw+json"
+        )
+        return response.content
+
+    def get_branch_commit(self, owner: str, repo: str, branch: str) -> str:
+        """SHA последнего коммита ветки (контрольная сумма источника, 5.5)."""
+        owner, repo = _clean_segment(owner), _clean_segment(repo)
+        branch = _clean_branch(branch)
+        url = f"/repos/{owner}/{repo}/commits/{quote(branch, safe='')}"
+        response = self._request("GET", url)
+        sha = response.json().get("sha")
+        if not sha:
+            raise GitHubError("GitHub не вернул коммит ветки.", status=502)
+        return str(sha)
+
+    def close(self) -> None:
+        self._client.close()
+
+    def __enter__(self) -> "GitHubClient":
+        return self
+
+    def __exit__(self, *_exc) -> None:
+        self.close()
+
+
+# Глубина обхода папок обрезанного дерева.
+_MAX_TREE_DEPTH = 10
+
+
+def client_for(cfg) -> GitHubClient:
+    """Клиент с настройками приложения (токен, адрес, тайм-аут)."""
+    return GitHubClient(
+        token=cfg.github_token,
+        api_base=cfg.github_api_base,
+        timeout=cfg.github_request_timeout,
+    )
+
+
+def _parse_tree(payload: dict) -> list[TreeEntry]:
+    """Элементы ответа дерева: файлы и папки с sha и размером."""
+    entries: list[TreeEntry] = []
+    for item in payload.get("tree") or []:
+        entry_type = str(item.get("type", ""))
+        if entry_type not in ("blob", "tree"):
+            continue  # symlinks и коммиты не участвуют
+        entries.append(
+            TreeEntry(
+                path=str(item.get("path", "")),
+                sha=str(item.get("sha", "")),
+                is_dir=entry_type == "tree",
+                size=int(item.get("size") or 0),
+            )
+        )
+    return entries
+
+
+def _clean_segment(value: str) -> str:
+    """Владелец или имя репозитория: без пробелов и косых черт."""
+    cleaned = (value or "").strip().strip("/")
+    if not cleaned:
+        raise GitHubError("Пустое имя владельца, репозитория или ветки.", status=400)
+    return cleaned
+
+
+def _clean_branch(value: str) -> str:
+    """Имя ветки без краевых пробелов; внутренние «/» допустимы."""
+    cleaned = (value or "").strip().strip("/")
+    if not cleaned:
+        raise GitHubError("Пустое имя владельца, репозитория или ветки.", status=400)
+    return cleaned
+
+
+def _header_int(response: httpx.Response, name: str) -> int | None:
+    """Целое число из заголовка (X-RateLimit-Reset, -Remaining)."""
+    raw = response.headers.get(name)
+    if raw is None or not raw.strip().isdigit():
+        return None
+    return int(raw.strip())
+
+
+def _http_error(response: httpx.Response) -> GitHubError:
+    """Ошибка доступа: 401 — токен отклонён, 403 — нет прав или файл велик."""
+    body = response.text or ""
+    if "too_large" in body or "too_large" in str(response.headers.get("x-github-error")):
+        return GitHubError(
+            "Файл больше 100 МБ: GitHub не отдаёт его содержимое, "
+            "файл будет пропущен.",
+            status=413,
+        )
+    if response.status_code == 401:
+        return GitHubError(
+            "GitHub отклонил токен. Проверьте github.token в настройках.",
+            status=403,
+        )
+    return GitHubError(
+        "Нет доступа к репозиторию. Для приватного репозитория нужен токен "
+        "с правом чтения содержимого (github.token в настройках).",
+        status=403,
+    )
+
+
+__all__ = [
+    "API_VERSION",
+    "GitHubClient",
+    "GitHubError",
+    "MAX_FILE_SIZE",
+    "MAX_RETRIES",
+    "TreeEntry",
+    "USER_AGENT",
+    "client_for",
+]

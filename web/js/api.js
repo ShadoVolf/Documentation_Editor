@@ -91,4 +91,28 @@ export const api = {
   },
   deleteImage: (docId, placeholder) =>
     request("DELETE", `/api/docs/${docId}/images/${encodeURIComponent(placeholder)}`),
+
+  // История обновлений программы и предложенные записи (шаг 4.1).
+  programChanges: (programId) =>
+    request("GET", `/api/programs/${programId}/changes`),
+  addProgramChange: (programId, text) =>
+    request("POST", `/api/programs/${programId}/changes`, { body: { Text: text } }),
+  updateChange: (changeId, text) =>
+    request("PUT", `/api/changes/${changeId}`, { body: { Text: text } }),
+  deleteChange: (changeId) => request("DELETE", `/api/changes/${changeId}`),
+
+  changeDrafts: (programId) =>
+    request("GET", `/api/programs/${programId}/change-drafts`),
+  editChangeDraft: (draftId, text) =>
+    request("PUT", `/api/change-drafts/${draftId}`, { body: { Text: text } }),
+  approveChangeDraft: (draftId) =>
+    request("POST", `/api/change-drafts/${draftId}/approve`, { body: {} }),
+  rejectChangeDraft: (draftId) =>
+    request("POST", `/api/change-drafts/${draftId}/reject`, { body: {} }),
+  approveChangeDrafts: (programId, ids) =>
+    request("POST", `/api/programs/${programId}/change-drafts/approve`, { body: { IDs: ids } }),
+
+  settings: () => request("GET", "/api/settings"),
+  saveSettings: (settings) =>
+    request("PUT", "/api/settings", { body: { settings } }),
 };

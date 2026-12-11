@@ -15,10 +15,11 @@ from app.server import create_app, web_dir
 
 pytestmark = pytest.mark.no_db
 
-# Модули интерфейса (шаг 3.1: ES-модули без сборки).
+# Модули интерфейса (шаг 3.1: ES-модули без сборки; шаг 4.6: изменения, настройки).
 JS_MODULES = (
-    "api.js", "app.js", "conflict.js", "dom.js", "editor.js",
-    "history.js", "images-block.js", "markup.js", "tree.js", "viewer.js",
+    "api.js", "app.js", "changes.js", "conflict.js", "dom.js", "editor.js",
+    "history.js", "images-block.js", "markup.js", "settings.js", "tree.js",
+    "viewer.js",
 )
 
 
@@ -43,6 +44,9 @@ class TestLayout:
             'id="edit-button"',              # кнопка «Редактировать»
             'id="new-button"',               # кнопка «Новая»
             'id="history-button"',
+            'id="changes-button"',           # панель «Изменения» (шаг 4.6)
+            'id="changes-badge"',            # счётчик записей на кнопке
+            'id="settings-button"',          # настройки (шаг 4.6)
             'id="doc-count"',                # строка состояния «Статей: N»
             'id="tree-pane"',                # дерево слева
             'id="view-pane"',                # область просмотра справа
@@ -165,6 +169,65 @@ class TestModuleContracts:
         assert "Исходная версия" in conflict
         assert "Текущая версия" in conflict
         assert "Ваш текст" in conflict
+
+    def test_changes_panel_rules(self):
+        """Шаг 4.6: панель «Изменения» и диалог подтверждения."""
+        changes = self.read("changes.js")
+        # панель: история, ручное добавление, правка/удаление записей редактора
+        assert "Изменения программы" in changes
+        assert "Записи истории обновлений" in changes
+        assert "Добавить запись вручную" in changes
+        assert "Изменить" in changes and "Удалить" in changes
+        assert "создана вне редактора" in changes
+        # диалог: флажки, правка текста, источник записи
+        assert "Предлагаемые изменения" in changes
+        assert "Записать выбранные" in changes
+        assert "Отклонить выбранные" in changes
+        assert "из блока изменений" in changes
+        assert "по сравнению версий" in changes
+        # предупреждение о заменах при нормализации
+        assert "заменено или удалено символов" in changes
+        # правка текста до записи в базу
+        assert "editChangeDraft" in changes
+        assert "approveChangeDrafts" in changes
+
+    def test_changes_api_client_rules(self):
+        """Шаги 4.1 и 4.5: клиент API обращается ко всем обработчикам."""
+        api_js = self.read("api.js")
+        for endpoint in [
+            "programChanges", "addProgramChange", "updateChange", "deleteChange",
+            "changeDrafts", "editChangeDraft", "approveChangeDraft",
+            "rejectChangeDraft", "approveChangeDrafts", "settings", "saveSettings",
+        ]:
+            assert endpoint in api_js, endpoint
+        assert "/api/programs/${programId}/changes" in api_js
+        assert "/api/programs/${programId}/change-drafts" in api_js
+        assert "/api/change-drafts/${draftId}/approve" in api_js
+        assert "/api/change-drafts/${draftId}/reject" in api_js
+
+    def test_changes_flow_in_app(self):
+        """Шаг 4.6: диалог открывается после сохранения, счётчик на кнопке."""
+        app_js = self.read("app.js")
+        assert "offerDraftsAfterSave" in app_js      # после сохранения статьи
+        assert "refreshChangesBadge" in app_js      # счётчик на кнопке «Изменения»
+        assert "openChangesPanel" in app_js         # панель изменений программы
+        assert "Выберите программу" in app_js       # у общих статей истории нет
+        # после восстановления версии записи тоже предлагаются
+        history_handler = app_js.split("elements.historyButton.addEventListener")[1]
+        assert "offerDraftsAfterSave" in history_handler
+
+    def test_settings_mode_switcher(self):
+        """Шаг 4.6: переключатель режимов в настройках."""
+        settings = self.read("settings.js")
+        assert "Спрашивать подтверждение" in settings
+        assert "Записывать автоматически" in settings
+        assert "changes.mode" in settings           # параметр config.ini
+        assert "saveSettings" in settings
+        css_text = (web_dir() / "css" / "app.css").read_text(encoding="utf-8")
+        assert ".badge" in css_text                 # счётчик на кнопке
+        assert ".draft-row" in css_text              # строка диалога подтверждения
+        assert ".radio-group" in css_text            # переключатели режима
+        assert ".changes-table" in css_text          # таблица истории в панели
 
     def test_state_in_address(self):
         """Шаг 3.1: программа, вид и статья сохраняются в адресе страницы."""

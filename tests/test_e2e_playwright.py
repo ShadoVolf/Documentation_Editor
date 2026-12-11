@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import os
+import re
 import socket
 import threading
 import time
@@ -80,9 +81,10 @@ class TestEndToEnd:
         page = browser.new_page()
         page.goto(server_url)
 
-        # Выбор программы в списке.
+        # Выбор программы в списке; в названии option есть счётчик
+        # статей, поэтому ищем по подстроке.
         page.get_by_role("button", name="Все программы ▾").click()
-        page.get_by_role("option", name="Редактор спецификаций").click()
+        page.get_by_role("option", name=re.compile("Редактор спецификаций")).click()
 
         # Создание статьи.
         page.get_by_role("button", name="Новая").click()

@@ -25,9 +25,10 @@ async function request(method, url, { body, params, raw } = {}) {
   if (raw) return response;
   if (!response.ok) {
     let detail = `Сервер ответил ${response.status}`;
+    let data;
     let field, conflict;
     try {
-      const data = await response.json();
+      data = await response.json();
       if (data && data.detail) detail = data.detail;
       field = data && data.field;
       conflict = data && data.conflict;
@@ -36,6 +37,8 @@ async function request(method, url, { body, params, raw } = {}) {
     const error = new ApiError(detail, response.status);
     error.field = field;
     error.conflict = conflict;
+    error.remote = data && data.remote;   // публикация 409: текст из репозитория (9.3)
+    error.article = data && data.article;
     throw error;
   }
   if (response.status === 204) return null;
@@ -158,4 +161,9 @@ export const api = {
     request("GET", `/api/programs/${programId}/conflicts`),
   resolveConflict: (docId, action) =>
     request("POST", `/api/conflicts/${docId}/resolve`, { body: { Action: action } }),
+
+  // Публикация статей в GitHub (шаг 9.3).
+  publishInfo: (docId) => request("GET", `/api/docs/${docId}/publish-info`),
+  publishDoc: (docId, payload) =>
+    request("POST", `/api/docs/${docId}/publish`, { body: payload }),
 };

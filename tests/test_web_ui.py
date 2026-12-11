@@ -21,7 +21,8 @@ pytestmark = pytest.mark.no_db
 JS_MODULES = (
     "api.js", "app.js", "changes.js", "conflict.js", "dom.js", "editor.js",
     "export.js", "history.js", "images-block.js", "login.js", "markup.js",
-    "settings.js", "setup.js", "sources.js", "tree.js", "users.js", "viewer.js",
+    "publish.js", "settings.js", "setup.js", "sources.js", "tree.js",
+    "users.js", "viewer.js",
 )
 
 
@@ -760,3 +761,38 @@ class TestExportUi:
         block = app_js.split('elements.exportButton.addEventListener("click"')[1].split("\n});")[0]
         assert "openExport({" in block
         assert "state.card.ID" in block and "state.programId" in block
+
+
+class TestPublishUi:
+    """Диалог «Опубликовать в GitHub…» (шаг 9.3)."""
+
+    def test_index_has_publish_button(self, client):
+        html = client.get("/").text
+        assert 'id="publish-button"' in html
+        assert "Опубликовать…" in html
+
+    def test_publish_module_rules(self):
+        publish_js = read_js("publish.js")
+        for fragment in [
+            "export async function openPublish",
+            'id: "publish-source"', 'id: "publish-path"', 'id: "publish-branch"',
+            'id: "publish-message"', 'id: "publish-overwrite"', 'id: "publish-diff"',
+            "publishInfo(", "Токен GitHub не введён",
+            "Перезаписать изменённый", "api.publishDoc",
+            "error.status === 409",
+        ]:
+            assert fragment in publish_js, fragment
+
+    def test_api_client_publish_endpoints(self):
+        api_js = read_js("api.js")
+        assert "publishInfo: (docId) => request(\"GET\", `/api/docs/${docId}/publish-info`)" in api_js
+        assert "publishDoc: (docId, payload)" in api_js
+        # 409 публикации: текст из репозитория и статья доступны в ошибке
+        assert "error.remote = data && data.remote" in api_js
+        assert "error.article = data && data.article" in api_js
+
+    def test_app_js_opens_publish(self):
+        app_js = read_js("app.js")
+        block = app_js.split('elements.publishButton.addEventListener("click"')[1].split("\n});")[0]
+        assert "openPublish({ card: state.card })" in block
+        assert "showStatusError(error.message)" in block

@@ -12,6 +12,7 @@ import { el } from "./dom.js";
 import { openEditor } from "./editor.js";
 import { openHistory } from "./history.js";
 import { openExport } from "./export.js";
+import { openPublish } from "./publish.js";
 import { openSettings } from "./settings.js";
 import { openSetupWizard } from "./setup.js";
 import { openSourcesPanel } from "./sources.js";
@@ -45,6 +46,7 @@ const elements = {
   historyButton: document.getElementById("history-button"),
   exportButton: document.getElementById("export-button"),
   sourcesButton: document.getElementById("sources-button"),
+  publishButton: document.getElementById("publish-button"),
   changesButton: document.getElementById("changes-button"),
   changesBadge: document.getElementById("changes-badge"),
   settingsButton: document.getElementById("settings-button"),
@@ -364,6 +366,15 @@ elements.newButton.addEventListener("click", () => {
       writeLocation();
     },
   });
+});
+
+elements.publishButton.addEventListener("click", async () => {
+  if (!state.card) return;
+  try {
+    await openPublish({ card: state.card });
+  } catch (error) {
+    showStatusError(error.message);
+  }
 });
 
 elements.exportButton.addEventListener("click", () => {

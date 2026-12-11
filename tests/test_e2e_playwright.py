@@ -13,7 +13,8 @@
 7. импорт из GitHub и конфликты версий;
 <arg_value>8. история статьи и восстановление;
 9. вход по паролю на общем сервере: администратор и редактор;
-10. экспорт статьи и документации программы в Word, PDF и статический сайт.
+10. экспорт статьи и документации программы в Word, PDF и статический сайт;
+11. публикация статьи в репозиторий на имитации GitHub и защита от перезаписи чужого файла.
 
 API GitHub заменён локальным стабом (фикстура github_stub): он отдаёт
 дерево ветки, файлы и коммит так же, как api.github.com, поэтому сценарии
@@ -23,6 +24,7 @@ API GitHub заменён локальным стабом (фикстура gith
 """
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import os
@@ -153,11 +155,36 @@ class _StubHandler(BaseHTTPRequestHandler):
         if rest not in stub.files:
             return self._send_json(404, {"message": "Not Found"})
         content = stub.files[rest]
+        accept = self.headers.get("Accept", "")
+        if "raw" not in accept:
+            # сведения о файле (шаг 9.3): sha и размер
+            return self._send_json(200, {
+                "sha": stub.sha(rest), "size": len(content),
+            })
         self.send_response(200)
         self.send_header("Content-Type", "application/octet-stream")
         self.send_header("Content-Length", str(len(content)))
         self.end_headers()
         self.wfile.write(content)
+
+    def do_PUT(self):
+        """Запись файла через API содержимого (публикация, шаг 9.3)."""
+        stub: _GitHubStub = self.server.stub  # type: ignore[attr-defined]
+        path = urllib.parse.unquote(urllib.parse.urlsplit(self.path).path)
+        match = re.fullmatch(r"/repos/([^/]+)/([^/]+)/contents/(.+)", path)
+        if not match or match.group(1, 2) != (OWNER, REPO):
+            return self._send_json(404, {"message": "Not Found"})
+        length = int(self.headers.get("Content-Length") or 0)
+        payload = json.loads(self.rfile.read(length) or b"{}")
+        rest = match.group(3)
+        given_sha = payload.get("sha")
+        if rest in stub.files and given_sha != stub.sha(rest):
+            return self._send_json(409, {"message": "sha does not match"})
+        if rest not in stub.files and given_sha:
+            return self._send_json(409, {"message": "sha does not match"})
+        stub.set_file(rest, base64.b64decode(payload["content"]))
+        return self._send_json(200, {"content": {"sha": stub.sha(rest)},
+                                     "commit": {"sha": stub.commit}})
 
     def _send_json(self, status: int, payload: dict) -> None:
         body = json.dumps(payload).encode("utf-8")
@@ -1576,3 +1603,60 @@ class TestExportDocs:
             article = package.read(f"doc-{card['ID']}.html").decode("utf-8")
             assert "Текст раздела" in article
             assert 'src="img/doc' in article
+
+
+# ----------------------------------------------------------------------
+# Публикация статей в GitHub
+# ----------------------------------------------------------------------
+@pytest.mark.e2e
+class TestPublishGitHub:
+    """Сценарий 11 раздела 10.3 плана (шаг 9.5): публикация статьи в
+    репозиторий на имитации GitHub и защита от перезаписи чужого файла."""
+
+    def test_11_publish_article_to_github(self, page, prepared_schema, server_url,
+                                          github_stub):
+        program_id = seed_programs(prepared_schema, [PROGRAM])[0]
+        card = _create_doc(server_url, program_id, "e2e/publish", "Обзор системы",
+                           "Текст статьи с рисунком [[img:скрин]].")
+        _upload_image(server_url, card["ID"], "скрин.png", "скрин")
+        _api(server_url, "POST", f"/api/programs/{program_id}/sources", {
+            "Owner": OWNER, "Repo": REPO, "Branch": "main",
+            "Path": "docs", "Include": "*.md",
+        })
+
+        _load_app(page, server_url)
+        _open_program(page, PROGRAM["name"])
+        _open_article(page, "Обзор системы")
+        page.locator("#publish-button").click()
+        dialog = page.locator("#publish-dialog")
+        expect(dialog).to_be_visible()
+        # путь — из папки источника и Slug статьи, ветка — из источника
+        expect(dialog.locator("#publish-path")).to_have_value("docs/e2e/publish.md")
+        expect(dialog.locator("#publish-branch")).to_have_value("main")
+
+        dialog.locator("#publish-submit").click()
+        done = page.locator(".dialog", has_text="Публикация выполнена")
+        expect(done).to_contain_text(f"{OWNER}/{REPO}")
+        # файл и рисунок появились в репозитории, маркер стал ссылкой
+        published = github_stub.files["docs/e2e/publish.md"].decode("utf-8")
+        assert "![скрин](images/скрин.png)" in published
+        assert github_stub.files["docs/e2e/images/скрин.png"]
+        done.get_by_role("button", name="Закрыть", exact=True).click()
+        expect(done).to_have_count(0)
+
+        # файл изменили в репозитории напрямую: публикация не перезаписывает молча
+        github_stub.set_file("docs/e2e/publish.md",
+                             "# Изменён напрямую из репозитория\n")
+        page.locator("#publish-button").click()
+        dialog = page.locator("#publish-dialog")
+        dialog.locator("#publish-submit").click()
+        diff = dialog.locator("#publish-diff")
+        expect(diff).to_contain_text("Изменён напрямую из репозитория")
+        expect(diff).to_contain_text("Текст статьи с рисунком")
+
+        # с флажком «Перезаписать» публикация выполняется
+        dialog.locator("#publish-overwrite").check()
+        dialog.locator("#publish-submit").click()
+        done = page.locator(".dialog", has_text="Публикация выполнена")
+        expect(done).to_contain_text(f"{OWNER}/{REPO}")
+        assert "[[img:скрин]]" not in github_stub.files["docs/e2e/publish.md"].decode("utf-8")

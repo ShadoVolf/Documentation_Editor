@@ -31,6 +31,15 @@ python tools/db_init.py
 
 Существующие таблицы программ (`programs_type`, `programs_changes`) приложение не изменяет.
 
+## Импорт документации из GitHub
+
+Техническая документация выгружается из репозиториев GitHub: выберите программу,
+нажмите «GitHub…» и укажите владельца, репозиторий, ветку и папку с файлами `.md`.
+Перед записью показывается список файлов с состояниями; импорт выполняется в фоне,
+статьи получают вид «Техническая», обновления попадают в историю программы.
+Для приватных репозиториев введите токен в диалоге «Настройки…» (хранится только
+в локальном `config.ini`). Подробности — [docs/admin-guide.md](docs/admin-guide.md).
+
 ## Структура репозитория
 
 ```text
@@ -40,13 +49,13 @@ python tools/db_init.py
 │   ├── config.py                  чтение и создание config.ini, проверка значений
 │   ├── db.py                      соединение с MySQL, кодировки, обёртки запросов
 │   ├── server.py                  приложение FastAPI, статические файлы, /api/health
-│   ├── api/                       обработчики HTTP-запросов (settings, programs, docs, revisions, images, changes)
+│   ├── api/                       обработчики HTTP-запросов (settings, programs, docs, revisions, images, changes, sources)
 │   └── services/                  логика без HTTP: ревизии, сравнение блоков, нормализация и извлечение записей (этапы 2–5)
 ├── web/                           интерфейс: статические файлы
 │   ├── index.html, css/, js/
 │   └── vendor/                    локальные копии markdown-it, DOMPurify
 ├── sql/                           001_init.sql — новые таблицы; 002 — тестовая схема существующих
-├── tests/                         тесты pytest (+ данные примеров change-format)
+├── tests/                         тесты pytest (+ данные примеров change-format и ответы GitHub API)
 ├── tools/                         db_init.py, db_audit.py, import_seed_docs.py
 ├── build/DocumentationEditor.spec спецификация PyInstaller
 ├── docs/                          руководства и результаты аудитов

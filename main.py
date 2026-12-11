@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import socket
+import sys
 import threading
 import time
 import webbrowser
@@ -28,6 +29,20 @@ from app import __version__
 from app.config import ConfigError, load_config
 from app.db import DatabaseError, check_connection, init_engine
 from app.server import create_app
+
+
+def configure_console() -> None:
+    """Перевести вывод консоли в UTF-8 (шаг 6.2: понятные ошибки запуска).
+
+    На Windows с англоязычным кодовым страницей (cp1252) первая строка
+    с кириллицей падала UnicodeEncodeError, и exe закрывался до окна
+    браузера. reconfigure меняет кодировку и подставляет замену
+    недопустимых символов, чтобы печать не прерывалась никогда.
+    """
+    for name in ("stdout", "stderr"):
+        stream = getattr(sys, name, None)
+        if stream is not None and hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
 
 
 def find_free_port(start: int, host: str = "127.0.0.1", attempts: int = 20) -> int:
@@ -70,6 +85,7 @@ def wait_for_enter(message: str) -> None:
 
 def run(config_path: Path | None = None, port_override: int | None = None) -> int:
     """Загрузить настройку, поднять сервер и ждать Enter (шаг 6.2)."""
+    configure_console()
     try:
         cfg, created = load_config(config_path)
     except ConfigError as exc:

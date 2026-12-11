@@ -106,6 +106,31 @@ class TestPutSettings:
 # ======================================================================
 # main.py
 # ======================================================================
+class TestConfigureConsole:
+    def test_reconfigures_stdout_and_stderr_to_utf8(self, monkeypatch):
+        """Шаг 6.2: печать русских сообщений не падает на cp1252 (Windows)."""
+        import main as main_module
+
+        reconfigured = {}
+
+        class FakeStream:
+            def reconfigure(self, **kwargs):
+                reconfigured.update(kwargs)
+
+        monkeypatch.setattr(main_module.sys, "stdout", FakeStream())
+        monkeypatch.setattr(main_module.sys, "stderr", FakeStream())
+        main_module.configure_console()
+        assert reconfigured["encoding"] == "utf-8"
+        assert reconfigured["errors"] == "replace"
+
+    def test_tolerates_streams_without_reconfigure(self, monkeypatch):
+        import main as main_module
+
+        monkeypatch.setattr(main_module.sys, "stdout", object())
+        monkeypatch.setattr(main_module.sys, "stderr", None)
+        main_module.configure_console()  # не поднимает исключений
+
+
 class TestFindFreePort:
     def test_free_port_returned_as_is(self):
         port = find_free_port(58000)

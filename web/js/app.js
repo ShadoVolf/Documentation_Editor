@@ -11,6 +11,7 @@ import { openChangesPanel, openDraftsDialog } from "./changes.js";
 import { el } from "./dom.js";
 import { openEditor } from "./editor.js";
 import { openHistory } from "./history.js";
+import { openExport } from "./export.js";
 import { openSettings } from "./settings.js";
 import { openSetupWizard } from "./setup.js";
 import { openSourcesPanel } from "./sources.js";
@@ -42,6 +43,7 @@ const elements = {
   editButton: document.getElementById("edit-button"),
   newButton: document.getElementById("new-button"),
   historyButton: document.getElementById("history-button"),
+  exportButton: document.getElementById("export-button"),
   sourcesButton: document.getElementById("sources-button"),
   changesButton: document.getElementById("changes-button"),
   changesBadge: document.getElementById("changes-badge"),
@@ -361,6 +363,18 @@ elements.newButton.addEventListener("click", () => {
       });
       writeLocation();
     },
+  });
+});
+
+elements.exportButton.addEventListener("click", () => {
+  // Экспорт (шаг 9.2): статья или документация программы в Word, PDF
+  // и статический сайт. Без выбранной программы доступна только статья.
+  openExport({
+    docId: state.card ? state.card.ID : null,
+    docTitle: state.card ? state.card.Title : null,
+    programId: state.programId,
+    kind: state.kind,
+    kindTitle: state.kind === "tech" ? "техническая" : "пользовательская",
   });
 });
 

@@ -11,8 +11,9 @@
 5. записи по сравнению версий;
 6. конфликт двух пользователей;
 7. импорт из GitHub и конфликты версий;
-8. история статьи и восстановление;
-9. вход по паролю на общем сервере: администратор и редактор.
+<arg_value>8. история статьи и восстановление;
+9. вход по паролю на общем сервере: администратор и редактор;
+10. экспорт статьи и документации программы в Word, PDF и статический сайт.
 
 API GitHub заменён локальным стабом (фикстура github_stub): он отдаёт
 дерево ветки, файлы и коммит так же, как api.github.com, поэтому сценарии
@@ -34,8 +35,10 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import zipfile
 import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
 import pytest
 from sqlalchemy import text
@@ -1518,3 +1521,58 @@ class TestSharedServer:
             "Пользователей ещё нет: создайте администратора."
         )
         assert _api(base, "GET", "/api/health")["database"] == "ок"
+
+
+# ----------------------------------------------------------------------
+# Экспорт документации
+# ----------------------------------------------------------------------
+@pytest.mark.e2e
+class TestExportDocs:
+    """Сценарий 10 раздела 10.3 плана (шаг 9.5): экспорт статьи и
+    документации программы в Word, PDF и статический сайт."""
+
+    def test_10_export_three_formats(self, page, prepared_schema, server_url):
+        program_id, _ = seed_programs(prepared_schema, [PROGRAM, OTHER_PROGRAM])
+        card = _create_doc(server_url, program_id, "e2e/export", "Обзор системы",
+                           "Первый абзац статьи.\n\n## Раздел\n\nТекст раздела.")
+        _upload_image(server_url, card["ID"], "скрин.png", "скрин")
+        _load_app(page, server_url)
+        _open_program(page, PROGRAM["name"])
+        _open_article(page, "Обзор системы")
+
+        page.locator("#export-button").click()
+        export = page.locator("#export-dialog")
+        expect(export).to_be_visible()
+
+        # статья в Word: имя файла от сервера, пакет OOXML
+        export.locator('input[name="export-format"][value="docx"]').check()
+        with page.expect_download() as info:
+            export.locator("#export-download").click()
+        download = info.value
+        assert download.suggested_filename.startswith("Обзор системы")
+        assert download.suggested_filename.endswith(".docx")
+        data = Path(download.path()).read_bytes()
+        assert data.startswith(b"PK") and b"word/document.xml" in data
+
+        # документация программы в PDF: встроенный шрифт с кириллицей
+        export.locator('input[name="export-scope"][value="program"]').check()
+        export.locator('input[name="export-format"][value="pdf"]').check()
+        with page.expect_download() as info:
+            export.locator("#export-download").click()
+        data = Path(info.value.path()).read_bytes()
+        assert data.startswith(b"%PDF") and b"/CIDFontType2" in data
+
+        # статический сайт: архив с оглавлением, статьёй, поиском и рисунком
+        export.locator('input[name="export-format"][value="html"]').check()
+        with page.expect_download() as info:
+            export.locator("#export-download").click()
+        with zipfile.ZipFile(info.value.path()) as package:
+            names = package.namelist()
+            assert {"index.html", f"program-{program_id}.html", "search.html",
+                    "search-index.js", "css/site.css"} <= set(names)
+            assert any(name.startswith(f"img/doc{card['ID']}-") for name in names)
+            index = package.read("index.html").decode("utf-8")
+            assert "Редактор спецификаций" in index
+            article = package.read(f"doc-{card['ID']}.html").decode("utf-8")
+            assert "Текст раздела" in article
+            assert 'src="img/doc' in article

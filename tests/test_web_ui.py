@@ -20,8 +20,8 @@ pytestmark = pytest.mark.no_db
 # по паролю и пользователи).
 JS_MODULES = (
     "api.js", "app.js", "changes.js", "conflict.js", "dom.js", "editor.js",
-    "history.js", "images-block.js", "login.js", "markup.js", "settings.js",
-    "setup.js", "sources.js", "tree.js", "users.js", "viewer.js",
+    "export.js", "history.js", "images-block.js", "login.js", "markup.js",
+    "settings.js", "setup.js", "sources.js", "tree.js", "users.js", "viewer.js",
 )
 
 
@@ -717,3 +717,46 @@ class TestAuthUi:
         block = app_js.split('elements.logoutButton.addEventListener("click"')[1].split("\n});")[0]
         assert "await api.logout()" in block
         assert 'location.replace("/login.html")' in block     # после выхода — страница входа
+
+
+class TestExportUi:
+    """Диалог «Экспорт…» (шаг 9.2)."""
+
+    def test_index_has_export_button(self, client):
+        html = client.get("/").text
+        assert 'id="export-button"' in html
+        assert "Экспорт…" in html
+
+    def test_export_module_rules(self):
+        export_js = read_js("export.js")
+        for fragment in [
+            "export function buildUrl", "export function openExport",
+            "export-scope", "export-format", "export-download",
+            "Word (DOCX)", "PDF", "Сайт (архив ZIP)",
+            "Статья", "Документация программы — оба вида",
+            "window.location.assign(buildUrl(",   # скачивание по адресу API
+        ]:
+            assert fragment in export_js, fragment
+
+    def test_build_url_variants(self):
+        export_js = read_js("export.js")
+        result = run_node_function(
+            export_js, "buildUrl",
+            'const state = { docId: 5, programId: 2, kind: "tech" };'
+            "console.log(["
+            'buildUrl("doc", "pdf", state),'
+            'buildUrl("kind", "docx", state),'
+            'buildUrl("program", "html", state)'
+            "].join(\"\\n\"));",
+        )
+        assert result == (
+            "/api/docs/5/export/pdf\n"
+            "/api/programs/2/export/docx?kind=tech\n"
+            "/api/programs/2/export/html"
+        )
+
+    def test_app_js_opens_export(self):
+        app_js = read_js("app.js")
+        block = app_js.split('elements.exportButton.addEventListener("click"')[1].split("\n});")[0]
+        assert "openExport({" in block
+        assert "state.card.ID" in block and "state.programId" in block

@@ -24,6 +24,8 @@ datas = [
     (os.path.join(ROOT, "web"), "web"),
     # SQL-схема нужна db_init.py при первом запуске exe.
     (os.path.join(ROOT, "sql"), "sql"),
+    # Шрифты DejaVu и лицензия для экспорта в PDF (шаг 9.2).
+    (os.path.join(ROOT, "assets"), "assets"),
 ]
 
 hiddenimports = (

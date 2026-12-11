@@ -33,6 +33,7 @@ from app import __version__
 from app.api import auth as auth_api
 from app.api import changes as changes_api
 from app.api import docs as docs_api
+from app.api import export as export_api
 from app.api import images as images_api
 from app.api import programs as programs_api
 from app.api import revisions as revisions_api
@@ -227,6 +228,10 @@ def create_app(cfg: Config | None = None) -> FastAPI:
 
     # API статей (шаги 2.2, 2.4): чтение для дерева, карточка, запись.
     app.include_router(docs_api.router)
+
+    # API экспорта (шаг 9.2): статья и документация программы в Word, PDF
+    # и статическом сайте (архив ZIP).
+    app.include_router(export_api.router)
 
     # API ревизий (шаг 2.3): список, текст, сравнение, восстановление.
     app.include_router(revisions_api.router)

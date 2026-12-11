@@ -7,7 +7,7 @@
 ## Состав поставки
 
 - **Запуск из исходников:** Python 3.11+, `pip install -r requirements-lock.txt`, `python main.py`.
-- **Готовый exe** (этап 6): `DocumentationEditor.exe` — один файл, собирается PyInstaller по `build/DocumentationEditor.spec` на Windows; Python и Node.js на компьютере пользователя не нужны.
+- **Готовый exe** (этап 6): `DocumentationEditor.exe` — один файл, собирается PyInstaller по `build/DocumentationEditor.spec` на Windows; Python и Node.js на компьютере пользователя не нужны. Внутри — интерфейс (`web/`), схема SQL и шрифты DejaVu с лицензией (`assets/fonts/`) для экспорта в PDF.
 
 ## Файл настройки config.ini
 

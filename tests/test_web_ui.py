@@ -19,8 +19,8 @@ pytestmark = pytest.mark.no_db
 # настройки; шаг 5.1–5.5: источники и импорт из GitHub).
 JS_MODULES = (
     "api.js", "app.js", "changes.js", "conflict.js", "dom.js", "editor.js",
-    "history.js", "images-block.js", "markup.js", "settings.js", "sources.js",
-    "tree.js", "viewer.js",
+    "history.js", "images-block.js", "markup.js", "settings.js", "setup.js",
+    "sources.js", "tree.js", "viewer.js",
 )
 
 
@@ -386,3 +386,48 @@ class TestSourcesContracts:
         assert "github.token" in settings
         assert "type: \"password\"" in settings
         assert "токен задан" in settings          # состояние скрыто, значение не подставляется
+
+
+class TestSetupWizard:
+    """Шаг 6.2: мастер первого запуска и подключения к базе."""
+
+    def read(self, name: str) -> str:
+        return (web_dir() / "js" / name).read_text(encoding="utf-8")
+
+    def test_statusbar_button(self, client):
+        html = client.get("/").text
+        assert 'id="setup-button" hidden' in html
+        assert "Подключение…" in html
+
+    def test_app_js_opens_wizard(self):
+        app_js = self.read("app.js")
+        assert 'from "./setup.js"' in app_js
+        assert "openSetupWizard" in app_js
+        assert 'has("setup")' in app_js            # адрес #setup из main.py
+        assert "mandatory: !dbOk" in app_js        # недоступная база — обязательный мастер
+        assert 'getElementById("setup-button")' in app_js
+        assert 'elements.setupButton.addEventListener' in app_js
+        assert 'addEventListener("hashchange"' in app_js  # #setup без перезагрузки
+
+    def test_wizard_module_rules(self):
+        setup = self.read("setup.js")
+        assert "export function openSetupWizard" in setup
+        assert "api.setupCheck" in setup           # «Проверить соединение»
+        assert "api.setupSave" in setup            # «Сохранить и открыть»
+        assert "Сохранить и открыть" in setup
+        assert "Проверить соединение" in setup
+        assert "пароль сохранён" in setup          # сохранённый пароль не показывается
+        assert "location.reload" in setup          # после сохранения открывается документация
+        assert "Имя автора" in setup               # user.name в мастере
+        assert "Порт приложения" in setup
+
+    def test_api_client_setup_endpoints(self):
+        api_js = self.read("api.js")
+        for fragment in ["/api/setup/check", "/api/setup/save"]:
+            assert fragment in api_js, fragment
+
+    def test_setup_css(self, client):
+        css = client.get("/css/app.css").text
+        assert ".setup-grid" in css
+        assert ".setup-messages" in css
+        assert ".setup-dialog" in css

@@ -12,6 +12,7 @@ import { el } from "./dom.js";
 import { openEditor } from "./editor.js";
 import { openHistory } from "./history.js";
 import { openSettings } from "./settings.js";
+import { openSetupWizard } from "./setup.js";
 import { openSourcesPanel } from "./sources.js";
 import { renderTree } from "./tree.js";
 import { renderArticle, renderEmpty } from "./viewer.js";
@@ -44,6 +45,7 @@ const elements = {
   settingsButton: document.getElementById("settings-button"),
   docCount: document.getElementById("doc-count"),
   dbState: document.getElementById("db-state"),
+  setupButton: document.getElementById("setup-button"),
   statusError: document.getElementById("status-error"),
   treePane: document.getElementById("tree-pane"),
   viewPane: document.getElementById("view-pane"),
@@ -377,6 +379,12 @@ elements.settingsButton.addEventListener("click", () => {
   openSettings();
 });
 
+// Мастер подключения (шаг 6.2): открыт из строки состояния, когда база
+// недоступна, или по желанию пользователя.
+elements.setupButton.addEventListener("click", () => {
+  openSetupWizard({ mandatory: false });
+});
+
 // Выдвижная панель дерева (ширина окна менее 900 px).
 elements.treeToggle.addEventListener("click", () => {
   document.body.classList.toggle("tree-open");
@@ -387,12 +395,24 @@ elements.treeToggle.addEventListener("click", () => {
 // ----------------------------------------------------------------------
 async function boot() {
   renderEmpty(elements.viewPane, "Загрузка…");
+  let dbOk = false;
   try {
     const health = await api.health();
-    elements.dbState.textContent = health.database === "ок"
+    dbOk = health.database === "ок";
+    elements.dbState.textContent = dbOk
       ? `База: ок (${health.server_version || "?"})`
       : "База: недоступна";
   } catch { /* состояние базы не критично для загрузки */ }
+
+  // Мастер подключения (шаг 6.2): при недоступной базе открывается
+  // обязательно и закрывает интерфейс; через #setup (адрес, который
+  // печатает main.py при первом запуске) — поверх работающего приложения.
+  const wantsWizard = new URLSearchParams(location.hash.slice(1)).has("setup");
+  if (!dbOk) elements.setupButton.hidden = false;
+  if (!dbOk || wantsWizard) {
+    openSetupWizard({ mandatory: !dbOk });
+    if (!dbOk) return; // без базы документация не загрузится
+  }
 
   const docId = readLocation();
   for (const radio of elements.kindSwitch.querySelectorAll("input[name=kind]")) {
@@ -409,3 +429,11 @@ async function boot() {
 }
 
 boot();
+
+// Повторное открытие мастера без перезагрузки страницы: пользователь
+// дописал #setup в адрес работающего приложения (шаг 6.2).
+window.addEventListener("hashchange", () => {
+  if (new URLSearchParams(location.hash.slice(1)).has("setup")) {
+    openSetupWizard({ mandatory: false });
+  }
+});

@@ -1,4 +1,4 @@
-"""Тесты API настроек app/api/settings.py и точки входа main.py (шаг 1.2, 1.5)."""
+"""Тесты API настроек (шаг 1.2) и точки входа main.py (шаги 1.5, 6.2)."""
 from __future__ import annotations
 
 import configparser
@@ -8,10 +8,11 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+import main as main_module
 from app import db as app_db
 from app.config import load_config
 from app.server import create_app
-from main import find_free_port, open_browser_later, run
+from main import find_free_port, open_browser_later, run, serve_and_wait_for_enter, wait_for_enter
 
 pytestmark = pytest.mark.no_db
 
@@ -105,6 +106,31 @@ class TestPutSettings:
 # ======================================================================
 # main.py
 # ======================================================================
+class TestConfigureConsole:
+    def test_reconfigures_stdout_and_stderr_to_utf8(self, monkeypatch):
+        """Шаг 6.2: печать русских сообщений не падает на cp1252 (Windows)."""
+        import main as main_module
+
+        reconfigured = {}
+
+        class FakeStream:
+            def reconfigure(self, **kwargs):
+                reconfigured.update(kwargs)
+
+        monkeypatch.setattr(main_module.sys, "stdout", FakeStream())
+        monkeypatch.setattr(main_module.sys, "stderr", FakeStream())
+        main_module.configure_console()
+        assert reconfigured["encoding"] == "utf-8"
+        assert reconfigured["errors"] == "replace"
+
+    def test_tolerates_streams_without_reconfigure(self, monkeypatch):
+        import main as main_module
+
+        monkeypatch.setattr(main_module.sys, "stdout", object())
+        monkeypatch.setattr(main_module.sys, "stderr", None)
+        main_module.configure_console()  # не поднимает исключений
+
+
 class TestFindFreePort:
     def test_free_port_returned_as_is(self):
         port = find_free_port(58000)
@@ -153,7 +179,7 @@ class TestBrowserAndRun:
         assert opened == ["http://127.0.0.1:8097/"]
 
     def test_run_with_unreachable_database_prints_warning(self, tmp_path: Path, capsys, monkeypatch):
-        """При недоступной базе сервер всё равно запускается (шаг 1.5)."""
+        """При недоступной базе открывается мастер подключения (шаг 6.2)."""
         config_path = tmp_path / "config.ini"
         cfg, _created = load_config(config_path)
         cfg.server_port = 8097
@@ -164,22 +190,96 @@ class TestBrowserAndRun:
 
         save_config(config_path, cfg)
 
-        import uvicorn
-
-        monkeypatch.setattr(uvicorn, "run", lambda *args, **kwargs: None)
+        monkeypatch.setattr(main_module, "serve_and_wait_for_enter", lambda *a, **k: 0)
         code = run(config_path)
         output = capsys.readouterr().out
         assert code == 0
         assert "недоступна" in output
-        assert "Страница приложения: http://127.0.0.1:8097/" in output
+        assert "Откроется мастер подключения" in output
+        assert "Страница приложения: http://127.0.0.1:8097/#setup" in output
         assert "Documentation Editor" in output
 
     def test_run_creates_default_config(self, tmp_path: Path, capsys, monkeypatch):
-        import uvicorn
-
-        monkeypatch.setattr(uvicorn, "run", lambda *args, **kwargs: None)
+        """Первый запуск: файл создан, в браузере откроется мастер (шаг 6.2)."""
+        monkeypatch.setattr(main_module, "serve_and_wait_for_enter", lambda *a, **k: 0)
         config_path = tmp_path / "config.ini"
         code = run(config_path)
         assert code == 0
         assert config_path.exists()
-        assert "Создан файл настройки" in capsys.readouterr().out
+        output = capsys.readouterr().out
+        assert "Создан файл настройки" in output
+        assert "#setup" in output
+
+    def test_run_with_broken_config_prints_error(self, tmp_path: Path, capsys, monkeypatch):
+        """Ошибка в файле настройки — понятное сообщение и код возврата 1."""
+        config_path = tmp_path / "config.ini"
+        config_path.write_text(
+            "[server]\nport = не_число\n", encoding="utf-8"
+        )
+        waited = []
+        monkeypatch.setattr(main_module, "wait_for_enter", lambda message: waited.append(message))
+        code = run(config_path)
+        output = capsys.readouterr().out
+        assert code == 1
+        assert "Ошибка в файле настройки" in output
+        assert "server.port" in output
+        assert waited and "Enter для выхода" in waited[0]
+
+    def test_wait_for_enter_handles_closed_input(self, monkeypatch, capsys):
+        """Закрытый ввод (EOF) не считается ошибкой: окно exe не виснет."""
+
+        def raise_eof(_prompt=""):
+            print(_prompt)
+            raise EOFError
+
+        monkeypatch.setattr("builtins.input", raise_eof)
+        wait_for_enter("Нажмите Enter")  # не поднимает исключений
+        assert "Нажмите Enter" in capsys.readouterr().out
+
+    def test_server_serves_until_enter(self, monkeypatch):
+        """Шаг 6.2: сервер отвечает на /api/health и останавливается по Enter."""
+        import threading
+        import time as time_module
+        import urllib.request
+
+        from app import db as app_db
+        from app.config import Config as AppConfig
+        from app.server import create_app as build_app
+
+        released = threading.Event()
+
+        def fake_input(_prompt=""):
+            released.wait(30)
+            return ""
+
+        monkeypatch.setattr("builtins.input", fake_input)
+        app_db.set_engine(None)
+        cfg = AppConfig()
+        cfg.server_open_browser = False
+        app = build_app(cfg)
+        port = find_free_port(58100)
+        url = f"http://127.0.0.1:{port}/"
+        result: dict = {}
+        thread = threading.Thread(
+            target=lambda: result.setdefault(
+                "code", serve_and_wait_for_enter(app, cfg, port, url)
+            ),
+            daemon=True,
+        )
+        thread.start()
+        deadline = time_module.monotonic() + 30
+        last_error: Exception | None = None
+        while time_module.monotonic() < deadline:
+            try:
+                with urllib.request.urlopen(f"{url}api/health", timeout=2) as response:
+                    assert response.status == 200
+                    break
+            except Exception as exc:  # noqa: BLE001 — сервер ещё поднимается
+                last_error = exc
+                time_module.sleep(0.1)
+        else:
+            raise AssertionError(f"сервер не ответил на /api/health: {last_error}")
+        released.set()
+        thread.join(30)
+        assert not thread.is_alive()
+        assert result.get("code") == 0

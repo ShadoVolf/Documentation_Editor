@@ -110,10 +110,11 @@ class ChangeRecord:
 
 @dataclass(frozen=True)
 class _ChangelogItem:
-    """Пункт блока изменений: нормализованный текст и дата."""
+    """Пункт блока изменений: нормализованный текст, дата и число замен."""
 
     text: str
     date: date | None
+    replaced: int = 0
 
 
 # ----------------------------------------------------------------------
@@ -217,7 +218,7 @@ def extract_changelog_items(
         if paragraph:
             result = normalize_change_text("\n".join(paragraph), max_length)
             if result.text:
-                items.append(_ChangelogItem(result.text, current_date))
+                items.append(_ChangelogItem(result.text, current_date, result.replaced))
             paragraph = []
 
     if block is None:
@@ -241,7 +242,7 @@ def extract_changelog_items(
             flush_paragraph()
             result = normalize_change_text(list_match.group(2), max_length)
             if result.text:
-                items.append(_ChangelogItem(result.text, current_date))
+                items.append(_ChangelogItem(result.text, current_date, result.replaced))
             continue
         paragraph.append(stripped)
     flush_paragraph()
@@ -265,7 +266,12 @@ def extract_from_changelog(
         return []
     known = {item.text for item in extract_changelog_items(old_text, max_length)}
     return [
-        ChangeRecord(text=item.text, origin=ORIGIN_CHANGELOG, date=item.date, replaced=0)
+        ChangeRecord(
+            text=item.text,
+            origin=ORIGIN_CHANGELOG,
+            date=item.date,
+            replaced=item.replaced,
+        )
         for item in new_items
         if item.text not in known
     ]

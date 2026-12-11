@@ -39,6 +39,7 @@ from app.api import programs as programs_api
 from app.api import publish as publish_api
 from app.api import releases as releases_api
 from app.api import revisions as revisions_api
+from app.api import search as search_api
 from app.api import settings as settings_api
 from app.api import setup as setup_api
 from app.api import sources as sources_api
@@ -242,6 +243,10 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     # API релизов GitHub (шаг 9.4): описания релизов источника
     # в историю обновлений программы.
     app.include_router(releases_api.router)
+
+    # API полнотекстового поиска (шаг 10.1): все слова запроса в
+    # заголовке, разделе или тексте статьи.
+    app.include_router(search_api.router)
 
     # API ревизий (шаг 2.3): список, текст, сравнение, восстановление.
     app.include_router(revisions_api.router)

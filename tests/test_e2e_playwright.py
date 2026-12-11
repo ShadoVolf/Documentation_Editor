@@ -1707,3 +1707,53 @@ class TestPublishGitHub:
             server_url, "GET", f"/api/programs/{program_id}/changes")["changes"]
         assert changes[0]["Text"] == "Версия v2.1.0: Ускорение: Пересчёт быстрее в 2 раза"
         assert changes[0]["Date"].startswith("2026-11-30")
+
+
+# ----------------------------------------------------------------------
+# Полнотекстовый поиск
+# ----------------------------------------------------------------------
+@pytest.mark.e2e
+class TestSearchDocs:
+    """Сценарий 12 раздела 10.3 плана (шаг 10.5): поиск по тексту статьи
+    и переход к найденной."""
+
+    def test_12_full_text_search(self, page, prepared_schema, server_url):
+        program_id, other_id = seed_programs(prepared_schema, [PROGRAM, OTHER_PROGRAM])
+        _create_doc(server_url, program_id, "e2e/search", "Сервер приложения",
+                    "# Назначение\n\nСервер хранит документацию и отдаёт её интерфейсу.")
+        _create_doc(server_url, other_id, "e2e/other", "Другая статья",
+                    "Про сервер здесь ничего нет, только заметки.")
+        _create_doc(server_url, program_id, "e2e/tech", "Сборка сервера",
+                    "Инструкция по сборке сервера из исходников.", kind="tech")
+        _load_app(page, server_url)
+
+        # Enter в поле поиска открывает диалог полнотекстового поиска
+        page.locator("#search-input").fill("сервер документация")
+        page.locator("#search-input").press("Enter")
+        dialog = page.locator("#search-dialog")
+        expect(dialog).to_be_visible()
+        results = dialog.locator(".search-result")
+        expect(results).to_have_count(1)
+        expect(results.locator(".search-result__title")).to_have_text("Сервер приложения")
+        expect(results.locator(".search-result__snippet")).to_contain_text("документацию")
+        expect(results.locator("mark").first).to_contain_text("Сервер")
+        expect(results.locator("mark").nth(1)).to_contain_text("документац")
+
+        # переход к найденной статье
+        results.locator(".search-result__title").click()
+        expect(dialog).to_have_count(0)
+        expect(page).to_have_url(
+            server_url + f"/#program={program_id}&kind=user&doc=1")
+        expect(page.locator("#view-pane .article__title")).to_have_text(
+            "Сервер приложения")
+
+        # основа слова: запрос с другим окончанием находит статью
+        page.locator("#search-input").fill("документации")
+        page.locator("#search-input").press("Enter")
+        dialog = page.locator("#search-dialog")
+        expect(dialog.locator(".search-result__title")).to_have_text(
+            "Сервер приложения")
+        # пустой результат — понятное сообщение
+        page.locator("#search-query").fill("ноутбук")
+        page.locator("#search-query").press("Enter")
+        expect(dialog).to_contain_text("Ничего не найдено")

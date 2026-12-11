@@ -21,8 +21,8 @@ pytestmark = pytest.mark.no_db
 JS_MODULES = (
     "api.js", "app.js", "changes.js", "conflict.js", "dom.js", "editor.js",
     "export.js", "history.js", "images-block.js", "login.js", "markup.js",
-    "publish.js", "releases.js", "settings.js", "setup.js", "sources.js",
-    "tree.js", "users.js", "viewer.js",
+    "publish.js", "releases.js", "search.js", "settings.js", "setup.js",
+    "sources.js", "tree.js", "users.js", "viewer.js",
 )
 
 
@@ -825,3 +825,32 @@ class TestReleasesUi:
         api_js = read_js("api.js")
         assert "programReleases: (programId) =>" in api_js
         assert "proposeReleases: (programId, entries) =>" in api_js
+
+
+class TestSearchUi:
+    """Диалог «Поиск…» (шаг 10.1)."""
+
+    def test_search_module_rules(self):
+        search_js = read_js("search.js")
+        for fragment in [
+            "export async function openSearch",
+            'id: "search-dialog"', 'id: "search-query"',
+            "api.search(", "Ничего не найдено", "mark",
+        ]:
+            assert fragment in search_js, fragment
+
+    def test_enter_opens_search_dialog(self):
+        app_js = read_js("app.js")
+        block = app_js.split(
+            'elements.searchInput.addEventListener("keydown"')[1].split("\n});")[0]
+        assert 'event.key !== "Enter"' in block
+        assert "openSearch(query, {" in block
+        assert "state.programId" in block
+        # переход к найденной статье: дерево перерисовывается и статья открывается
+        assert "await loadTree({ keepSelection: false })" in block
+        assert "await openDoc(result.ID)" in block
+
+    def test_api_client_search_endpoint(self):
+        api_js = read_js("api.js")
+        assert 'search: (q, { programId = null, kind = null, limit = 30 } = {}) =>' in api_js
+        assert 'request("GET", "/api/search"' in api_js

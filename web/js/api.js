@@ -172,4 +172,10 @@ export const api = {
     request("GET", `/api/programs/${programId}/releases`),
   proposeReleases: (programId, entries) =>
     request("POST", `/api/programs/${programId}/releases`, { body: { Entries: entries } }),
+
+  // Полнотекстовый поиск (шаг 10.1).
+  search: (q, { programId = null, kind = null, limit = 30 } = {}) =>
+    request("GET", "/api/search", {
+      params: { q, program_id: programId, kind, limit },
+    }),
 };

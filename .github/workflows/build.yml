@@ -86,6 +86,13 @@ jobs:
             throw "Сервер не остановился по Enter за 30 секунд"
           }
           "Остановка по Enter: ок" | Tee-Object -FilePath $info -Append
+          # Версия собранного exe совпадает с версией исходников (этап 8).
+          $sourceVersion = (Select-String -Path app\__init__.py -Pattern '"(\d+\.\d+\.\d+)"').Matches[0].Groups[1].Value
+          $health = $resp.Content | ConvertFrom-Json
+          if ($health.version -ne $sourceVersion) {
+            throw "Версия exe ($($health.version)) не совпадает с версией исходников ($sourceVersion)"
+          }
+          "Версия exe: $($health.version)" | Tee-Object -FilePath $info -Append
 
       - name: Архивация результата
         shell: pwsh
@@ -93,6 +100,15 @@ jobs:
           Compress-Archive -Path dist\DocumentationEditor.exe, dist\build-info.txt, config.example.ini `
             -DestinationPath DocumentationEditor-windows.zip -Force
           Get-Item DocumentationEditor-windows.zip | Select-Object Name, Length
+
+      - name: "Проверка состава архива (этап 8)"
+        shell: pwsh
+        run: |
+          Expand-Archive -Path DocumentationEditor-windows.zip -DestinationPath check -Force
+          foreach ($name in "DocumentationEditor.exe", "build-info.txt", "config.example.ini") {
+            if (-not (Test-Path "check/$name")) { throw "В архиве нет файла $name" }
+          }
+          "Состав архива: 3 файла на месте" | Tee-Object -FilePath check/build-info.txt
 
       - name: Артефакт сборки
         uses: actions/upload-artifact@v4
@@ -114,8 +130,11 @@ jobs:
       - name: Прикрепить архив к релизу
         env:
           GH_TOKEN: ${{ github.token }}
+          # Репозиторий задан явно: в задании нет checkout, и gh иначе
+          # не может определить репозиторий (этап 8).
+          GH_REPO: ${{ github.repository }}
         run: |
           TAG="${GITHUB_REF_NAME}"
           gh release create "$TAG" DocumentationEditor-windows.zip \
-            --title "Documentation Editor $TAG" --generate-notes \
+            --title "Documentation Editor $TAG" --generate-notes --verify-tag \
             || gh release upload "$TAG" DocumentationEditor-windows.zip --clobber

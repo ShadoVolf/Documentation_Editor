@@ -345,11 +345,14 @@ class TestApproveFlow:
         assert entry["ChangeID"] == result["ChangeID"]
 
     def test_approve_links_existing_history_row(self, client, prepared_schema, program_id):
-        """Правило 2 раздела 7.6: существующий текст связывается, не дублируется."""
+        """Правило 2 раздела 7.6: существующий текст связывается, не дублируется.
+
+        Запись уже предложена, когда такая же строка появилась в истории
+        (добавлена вручную вне редактора): подтверждение связывает её."""
+        draft = self.make_draft(client, program_id)
         seeded = seed_history_with_dates(prepared_schema, program_id, [
             (ITEM_TEXT, "2026-10-01 09:00:00"),
         ])[0]
-        draft = self.make_draft(client, program_id)
         response = client.post(f"/api/change-drafts/{draft['ID']}/approve", headers=XRW)
         assert response.json()["ChangeID"] == seeded
         assert history_texts(program_id) == [ITEM_TEXT]
@@ -514,3 +517,26 @@ class TestDedupAcrossSaves:
         # при возврате новых предложений нет, строка в истории одна
         assert ITEM_TEXT not in [d["Text"] for d in drafts_of(client, program_id)]
         assert history_texts(program_id) == [ITEM_TEXT]
+
+    def test_record_in_history_not_proposed(self, client, prepared_schema, program_id):
+        """Критерий 5.6: запись, уже имеющаяся в истории программы, повторно
+        не предлагается — в том числе созданная вне редактора (этап 8:
+        раньше такая запись предлагалась и дублировала историю)."""
+        seed_changes(prepared_schema, program_id, [ARTICLE_DRAFT])
+        create_doc(client, program_id, content="# Статья\n\nПервый абзац.\n")
+        assert drafts_of(client, program_id) == []
+        assert history_texts(program_id) == [ARTICLE_DRAFT]
+
+    def test_auto_mode_record_in_history_not_duplicated(
+        self, client, prepared_schema, program_id
+    ):
+        """В auto-режиме пункт блока изменений, уже записанный в историю
+        вне редактора, повторно в очередь и в историю не попадает (этап 8)."""
+        seed_changes(prepared_schema, program_id, [ITEM_TEXT])
+        changes_service.set_config(Config(changes_mode="auto"))
+        try:
+            create_doc(client, program_id, content=CHANGELOG_CONTENT)
+        finally:
+            changes_service.set_config(Config())
+        assert history_texts(program_id) == [ITEM_TEXT]
+        assert [d["Text"] for d in drafts_of(client, program_id)] == [ARTICLE_DRAFT]

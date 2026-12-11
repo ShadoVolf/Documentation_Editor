@@ -115,3 +115,13 @@ pyinstaller build/DocumentationEditor.spec --noconfirm
 ## Безопасность локального сервера
 
 Сервер принимает запросы только с того же компьютера: заголовок `Host` должен быть `127.0.0.1`, `localhost` или `[::1]` (иначе — 403). Запросы, изменяющие данные (POST/PUT/DELETE/PATCH), принимаются только с заголовком `X-Requested-With: XMLHttpRequest`, который ставит интерфейс приложения. CORS не настроен. Пароль базы и токен GitHub хранятся только в локальном `config.ini` и никогда не возвращаются в ответах API.
+
+## Состояние на 11.12.2026 (этап 8)
+
+Раздел добавлен по итогам независимой проверки этапов 0–7 и имеет силу для всего, что сказано выше.
+
+- Версия приложения — 1.0.1 (`app/__init__.py`, `pyproject.toml`); релиз v1.0 собран с версией 0.1.0 в ответе `/api/health`.
+- Релизы GitHub: v1.0 (2026-12-11) — DocumentationEditor-windows.zip, 28153641 байт; v1.0.1 (2026-12-11) — DocumentationEditor-windows.zip, 28156753 байт. В архиве `DocumentationEditor.exe`, `build-info.txt` и `config.example.ini`.
+- Тесты: 600 passed, 1 пропущен, покрытие кода приложения 98.8 %. Отчёты CI — в заданиях `tests` (MySQL 8.0), `tests-mariadb` (MariaDB 11.8) и `e2e`.
+- Сквозные сценарии: восемь сценариев Playwright в `tests/test_e2e_playwright.py`; задание `e2e` обязательно (Ubuntu 24.04, Playwright 1.57.0, `requirements-e2e.txt`). Локальный запуск описан в `docs/e2e-checklist.md`.
+- Не закрыто: ручные пункты протокола на физических машинах Windows 10/11 (issue #37), проверка руководств на сотруднике, не знакомом с проектом (шаг 7.3). Таблица проверки шагов — в `docs/plan-progress.md`.

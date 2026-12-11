@@ -14,7 +14,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable
 
-from app.db import execute, fetchall, fetchone
+from app.db import DatabaseError, Transaction, execute, fetchall, fetchone, transaction
 
 # Slug: латинские буквы в нижнем регистре, цифры, _, -, /
 # (как `spec_editor/overview` в существующих статьях).
@@ -48,6 +48,21 @@ class DocConflictError(Exception):
     def __init__(self, message: str, conflict: dict | None = None):
         super().__init__(message)
         self.conflict = conflict
+
+
+def _is_unique_violation(exc: Exception) -> bool:
+    """Код ошибки MySQL 1062 (нарушение уникальности) в цепочке исключений.
+
+    Обёртки `app.db` превращают ошибки SQLAlchemy в `DatabaseError`
+    с понятным сообщением; исходный код ошибки остаётся в `__cause__`.
+    """
+    current: BaseException | None = exc
+    while current is not None:
+        args = getattr(current, "args", ())
+        if args and isinstance(args[0], int) and args[0] == 1062:
+            return True
+        current = current.__cause__ or current.__context__
+    return False
 
 
 # ----------------------------------------------------------------------
@@ -238,40 +253,86 @@ def update_doc(
     base_rev_id — номер ревизии, с которой начал работать пользователь.
     Если текущая ревизия другая, DocConflictError содержит данные для
     сравнения версий (исходная и текущая ревизии).
+
+    Проверка исходной ревизии и запись выполняются в одной транзакции
+    с блокировкой строки статьи `FOR UPDATE` (шаг 7.1): одновременное
+    сохранение двумя пользователями даёт одному 200, другому —
+    конфликт 409 с версиями для сравнения, а не молчаливую потерю
+    правки или ошибку базы.
     """
-    doc = get_doc(doc_id)
-    if doc is None:
-        raise DocConflictError("Статья не найдена.", None)
-    current_rev = get_current_revision(doc_id)
-    if base_rev_id is not None and (current_rev is None or current_rev["ID"] != base_rev_id):
-        base = fetchone(
-            f"SELECT {_REVISION_COLUMNS} FROM `documentation_revision` WHERE `ID` = :id",
-            id=base_rev_id,
-        )
-        raise DocConflictError(
-            "Статья была изменена другим пользователем.",
-            {"base": base, "current": current_rev},
-        )
-    # Slug не меняется; смена программы или вида проверяется на уникальность.
-    new_program = doc["ProgramID"] if program_id is None else program_id
-    existing = get_doc_by_slug(new_program, kind, doc["Slug"])
-    if existing is not None and existing["ID"] != doc_id:
-        raise DocConflictError(
-            "Статья с таким Slug уже существует у этой программы "
-            "и этого вида документации.",
-        )
-    execute(
-        "UPDATE `documentation` SET `ProgramID` = :pid, `Kind` = :kind, "
-        "`Section` = :section, `Title` = :title, `Content` = :content, "
-        "`SortOrder` = :sort, `UpdatedBy` = :by WHERE `ID` = :id",
-        pid=new_program, kind=kind, section=section, title=title,
-        content=content, sort=sort_order, by=user, id=doc_id,
-    )
-    new_rev = save_revision(
-        doc_id, title=title, section=section, content=content,
-        comment=comment, origin=origin, saved_by=user,
-    )
-    notify_doc_saved(doc_id, current_rev, new_rev)
+    try:
+        with transaction() as tx:
+            doc = tx.fetchone(
+                f"SELECT {_DOC_COLUMNS} FROM `documentation` WHERE `ID` = :id FOR UPDATE",
+                id=doc_id,
+            )
+            if doc is None:
+                raise DocConflictError("Статья не найдена.", None)
+            current_rev = tx.fetchone(
+                f"SELECT {_REVISION_COLUMNS} FROM `documentation_revision` "
+                "WHERE `DocID` = :id ORDER BY `RevNo` DESC LIMIT 1",
+                id=doc_id,
+            )
+            if base_rev_id is not None and (
+                current_rev is None or current_rev["ID"] != base_rev_id
+            ):
+                base = None
+                if base_rev_id is not None:
+                    base = tx.fetchone(
+                        f"SELECT {_REVISION_COLUMNS} FROM `documentation_revision` "
+                        "WHERE `ID` = :id",
+                        id=base_rev_id,
+                    )
+                raise DocConflictError(
+                    "Статья была изменена другим пользователем.",
+                    {"base": base, "current": current_rev},
+                )
+            # Slug не меняется; смена программы или вида проверяется
+            # на уникальность.
+            new_program = doc["ProgramID"] if program_id is None else program_id
+            existing = tx.fetchone(
+                "SELECT `ID` FROM `documentation` WHERE `ProgramID` = :pid "
+                "AND `Kind` = :kind AND `Slug` = :slug",
+                pid=new_program, kind=kind, slug=doc["Slug"],
+            )
+            if existing is not None and existing["ID"] != doc_id:
+                raise DocConflictError(
+                    "Статья с таким Slug уже существует у этой программы "
+                    "и этого вида документации.",
+                )
+            tx.execute(
+                "UPDATE `documentation` SET `ProgramID` = :pid, `Kind` = :kind, "
+                "`Section` = :section, `Title` = :title, `Content` = :content, "
+                "`SortOrder` = :sort, `UpdatedBy` = :by WHERE `ID` = :id",
+                pid=new_program, kind=kind, section=section, title=title,
+                content=content, sort=sort_order, by=user, id=doc_id,
+            )
+            new_rev = save_revision(
+                doc_id, title=title, section=section, content=content,
+                comment=comment, origin=origin, saved_by=user, tx=tx,
+            )
+            prev_rev_for_notify = current_rev
+    except DatabaseError as exc:
+        # Подстраховка: сохранение вне транзакции (восстановление,
+        # импорт GitHub) успело добавить ревизию между проверкой и
+        # записью — уникальный ключ uq_rev, код 1062. Вместо ошибки
+        # базы — обычный конфликт 409 с версиями для сравнения.
+        current = get_current_revision(doc_id)
+        if _is_unique_violation(exc) and current is not None and current["ID"] != base_rev_id:
+            base = None
+            if base_rev_id is not None:
+                base = fetchone(
+                    f"SELECT {_REVISION_COLUMNS} FROM `documentation_revision` "
+                    "WHERE `ID` = :id",
+                    id=base_rev_id,
+                )
+            raise DocConflictError(
+                "Статья была изменена другим пользователем.",
+                {"base": base, "current": current},
+            ) from exc
+        raise
+    # Подписчики вызываются после фиксации транзакции.
+    notify_doc_saved(doc_id, prev_rev_for_notify, new_rev)
     return get_doc(doc_id)  # type: ignore[return-value]
 
 
@@ -296,21 +357,33 @@ def save_revision(
     comment: str | None,
     origin: str,
     saved_by: str | None,
+    tx: Transaction | None = None,
 ) -> dict:
-    """Добавить ревизию с номером на единицу больше предыдущего."""
-    row = fetchone(
+    """Добавить ревизию с номером на единицу больше предыдущего.
+
+    Параметр `tx` — транзакция вызывающего кода (атомарное сохранение
+    статьи); без него запросы выполняются обычными обёртками.
+    """
+    read = tx.fetchone if tx is not None else fetchone
+    write = tx.execute if tx is not None else execute
+    row = read(
         "SELECT COALESCE(MAX(`RevNo`), 0) AS max_no FROM `documentation_revision` "
         "WHERE `DocID` = :id",
         id=doc_id,
     )
     rev_no = (row["max_no"] if row else 0) + 1
-    result = execute(
+    result = write(
         "INSERT INTO `documentation_revision` "
         "(`DocID`, `RevNo`, `Title`, `Section`, `Content`, `Comment`, `Origin`, `SavedBy`) "
         "VALUES (:doc, :no, :title, :section, :content, :comment, :origin, :by)",
         doc=doc_id, no=rev_no, title=title, section=section, content=content,
         comment=comment, origin=origin, by=saved_by,
     )
+    if tx is not None:
+        return tx.fetchone(
+            f"SELECT {_REVISION_COLUMNS} FROM `documentation_revision` WHERE `ID` = :id",
+            id=result.lastrowid,
+        )  # type: ignore[return-value]
     return get_revision(result.lastrowid)  # type: ignore[return-value]
 
 

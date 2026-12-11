@@ -20,10 +20,17 @@ jobs:
 
   tests:
     runs-on: ubuntu-latest
+    strategy:
+      # Шаг 7.1: интеграционные тесты на двух СУБД — MySQL 8.0 (версия
+      # CI с этапа 1) и MariaDB 11.8 (совместимая версия аудита шага 0.1,
+      # реплика рабочей базы). Тестовая схема — MyISAM/cp1251 — одинакова.
+      fail-fast: false
+      matrix:
+        db_image: ["mysql:8.0", "mariadb:11.8"]
     services:
       # Тестовая база: существующие таблицы программ + таблицы приложения.
       mysql:
-        image: mysql:8.0
+        image: ${{ matrix.db_image }}
         env:
           MYSQL_ROOT_PASSWORD: root
           MYSQL_DATABASE: doceditor_test
@@ -47,3 +54,36 @@ jobs:
         run: >-
           pytest --cov=app --cov=tools
           --cov-report=term-missing --cov-fail-under=90
+
+  e2e:
+    # Шаг 7.2: сквозные сценарии в реальном браузере (Playwright).
+    # База та же, что у интеграционных тестов; сервер приложения
+    # поднимается фикстурой tests/test_e2e_playwright.py.
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: doceditor_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h localhost -proot"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+    env:
+      DE_TEST_DATABASE_URL: mysql+pymysql://root:root@127.0.0.1:3306/doceditor_test?charset=utf8mb4
+      PLAYWRIGHT_E2E: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Установка зависимостей
+        run: pip install -r requirements-lock.txt pytest-playwright
+      - name: Установка браузера Chromium
+        run: playwright install --with-deps chromium
+      - name: Сквозные сценарии в браузере
+        run: pytest tests/test_e2e_playwright.py -v

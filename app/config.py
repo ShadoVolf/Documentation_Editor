@@ -188,7 +188,12 @@ def load_config(
         created = True
         cfg.source_path = path
         return cfg, created
-    parser = configparser.ConfigParser(interpolation=None)
+    # Комментарии после значения («mode = confirm  # пояснение»)
+    # отбрасываются при чтении: config.example.ini поставляется с
+    # пояснениями рядом со значениями (шаг 7.2, сквозная проверка).
+    parser = configparser.ConfigParser(
+        interpolation=None, inline_comment_prefixes=(";", "#")
+    )
     try:
         read = parser.read(path, encoding="utf-8")
     except configparser.Error as exc:

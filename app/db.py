@@ -19,6 +19,8 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 
 from sqlalchemy import create_engine, text
@@ -269,6 +271,54 @@ def check_connection() -> dict | None:
     return row
 
 
+class Transaction:
+    """Соединение с открытой транзакцией для последовательности запросов.
+
+    Обычные обёртки (`fetchone`, `execute`) открывают и фиксируют
+    отдельное соединение на каждый запрос; для проверок, которые должны
+    пройти атомарно (сохранение статьи с проверкой исходной ревизии),
+    запросы выполняются на одном соединении. `SELECT ... FOR UPDATE`
+    внутри транзакции блокирует строку до фиксации.
+    """
+
+    def __init__(self, conn):
+        self._conn = conn
+
+    def fetchall(self, sql: str, **params) -> list[dict]:
+        result = self._conn.execute(text(sql), params)
+        return [dict(row) for row in result.mappings().all()]
+
+    def fetchone(self, sql: str, **params) -> dict | None:
+        result = self._conn.execute(text(sql), params)
+        row = result.mappings().first()
+        return dict(row) if row is not None else None
+
+    def execute(self, sql: str, **params) -> ExecResult:
+        result = self._conn.execute(text(sql), params)
+        lastrowid = getattr(result, "lastrowid", None)
+        return ExecResult(rowcount=result.rowcount, lastrowid=lastrowid)
+
+
+@contextmanager
+def transaction() -> Iterator[Transaction]:
+    """Открыть транзакцию и зафиксировать её при выходе без ошибок.
+
+    При исключении транзакция откатывается, соединение возвращается
+    в пул. Ошибки базы переводятся в `DatabaseError` с понятным
+    сообщением так же, как у обычных обёрток.
+    """
+    conn = get_engine().connect()
+    try:
+        conn.execute(text("SET NAMES utf8mb4"))
+        yield Transaction(conn)
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
 # ----------------------------------------------------------------------
 # Именованные параметры в стиле %(name)s (совместимость с модулем)
 # ----------------------------------------------------------------------
@@ -316,5 +366,6 @@ __all__ = [
     "reset_engine",
     "set_engine",
     "set_engine_config",
+    "transaction",
     "translate_db_error",
 ]

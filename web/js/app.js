@@ -7,9 +7,11 @@
 // При ширине окна менее 900 px дерево скрывается в выдвижную панель.
 
 import { api } from "./api.js";
+import { openChangesPanel, openDraftsDialog } from "./changes.js";
 import { el } from "./dom.js";
 import { openEditor } from "./editor.js";
 import { openHistory } from "./history.js";
+import { openSettings } from "./settings.js";
 import { renderTree } from "./tree.js";
 import { renderArticle, renderEmpty } from "./viewer.js";
 
@@ -35,6 +37,9 @@ const elements = {
   editButton: document.getElementById("edit-button"),
   newButton: document.getElementById("new-button"),
   historyButton: document.getElementById("history-button"),
+  changesButton: document.getElementById("changes-button"),
+  changesBadge: document.getElementById("changes-badge"),
+  settingsButton: document.getElementById("settings-button"),
   docCount: document.getElementById("doc-count"),
   dbState: document.getElementById("db-state"),
   statusError: document.getElementById("status-error"),
@@ -118,6 +123,42 @@ async function openDoc(docId, { silent = false } = {}) {
   document.body.classList.remove("tree-open");  // на узких экранах дерево закрывается
 }
 
+// ----------------------------------------------------------------------
+// Записи об обновлениях программы (шаг 4.6)
+// ----------------------------------------------------------------------
+/** Показать число записей, ожидающих подтверждения, на кнопке «Изменения».
+ * Счётчик относится к выбранной программе (у общих статей программы нет). */
+async function refreshChangesBadge() {
+  if (!state.programId || state.programId <= 0) {
+    elements.changesBadge.hidden = true;
+    return;
+  }
+  try {
+    const { drafts } = await api.changeDrafts(state.programId);
+    elements.changesBadge.textContent = String(drafts.length);
+    elements.changesBadge.hidden = drafts.length === 0;
+  } catch {
+    elements.changesBadge.hidden = true;  // база недоступна — счётчик не мешает
+  }
+}
+
+/** После сохранения статьи: открыть диалог подтверждения, если есть
+ * предложенные записи (шаг 4.6). */
+async function offerDraftsAfterSave() {
+  if (!state.programId || state.programId <= 0) return;
+  try {
+    const { drafts } = await api.changeDrafts(state.programId);
+    if (drafts.length) {
+      openDraftsDialog({ programId: state.programId, onDone: refreshChangesBadge });
+    }
+  } catch { /* недоступная база уже показана строкой состояния */ }
+}
+
+function programName() {
+  const found = state.programs.find((program) => program.ID === state.programId);
+  return found ? found.Name : `Программа №${state.programId}`;
+}
+
 function markSelected(docId) {
   renderTree(elements.treePane, state.docs, {
     selectedId: docId,
@@ -196,6 +237,7 @@ function renderProgramPicker() {
       if (state.card) renderArticle(elements.viewPane, state.card);
       else renderEmpty(elements.viewPane);
     });
+    refreshChangesBadge();
   }
 }
 
@@ -233,11 +275,12 @@ elements.editButton.addEventListener("click", () => {
   openEditor({
     mode: "edit",
     card: state.card,
-    onSaved: (card) => {
+    onSaved: async (card) => {
       state.card = card;
       renderArticle(elements.viewPane, card);
       loadTree();
       writeLocation();
+      await offerDraftsAfterSave();
     },
     onDeleted: () => {
       state.card = null;
@@ -255,11 +298,12 @@ elements.newButton.addEventListener("click", () => {
     mode: "new",
     programId: state.programId === null ? 0 : state.programId,
     kind: state.kind,
-    onSaved: (card) => {
+    onSaved: async (card) => {
       state.card = card;
       renderArticle(elements.viewPane, card);
       loadTree();
       writeLocation();
+      await offerDraftsAfterSave();
     },
     // После первого сохранения статья существует и может быть удалена
     // из того же диалога: дерево и область просмотра обновляются.
@@ -281,8 +325,31 @@ elements.historyButton.addEventListener("click", () => {
     onRestored: async () => {
       await loadTree();
       await openDoc(state.card.ID, { silent: true });
+      await offerDraftsAfterSave();
     },
   });
+});
+
+// Панель «Изменения» выбранной программы (шаг 4.6).
+elements.changesButton.addEventListener("click", () => {
+  if (!state.programId || state.programId <= 0) {
+    showStatusError("Выберите программу: у общих статей истории обновлений нет.");
+    return;
+  }
+  showStatusError("");
+  openChangesPanel({
+    programId: state.programId,
+    programName: programName(),
+    onDraftsChanged: (count) => {
+      elements.changesBadge.textContent = String(count);
+      elements.changesBadge.hidden = count === 0;
+    },
+  });
+});
+
+// Настройки: режим работы с записями истории (шаг 4.6).
+elements.settingsButton.addEventListener("click", () => {
+  openSettings();
 });
 
 // Выдвижная панель дерева (ширина окна менее 900 px).
@@ -308,6 +375,7 @@ async function boot() {
   }
   await loadPrograms();
   await loadTree();
+  refreshChangesBadge();
   if (docId !== null && state.docs.some((doc) => doc.ID === docId)) {
     await openDoc(docId);
   } else if (!state.card) {

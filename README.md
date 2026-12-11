@@ -40,8 +40,8 @@ python tools/db_init.py
 │   ├── config.py                  чтение и создание config.ini, проверка значений
 │   ├── db.py                      соединение с MySQL, кодировки, обёртки запросов
 │   ├── server.py                  приложение FastAPI, статические файлы, /api/health
-│   ├── api/                       обработчики HTTP-запросов (settings, programs, docs, revisions, images)
-│   └── services/                  логика без HTTP: ревизии, сравнение блоков (этапы 2–5)
+│   ├── api/                       обработчики HTTP-запросов (settings, programs, docs, revisions, images, changes)
+│   └── services/                  логика без HTTP: ревизии, сравнение блоков, нормализация и извлечение записей (этапы 2–5)
 ├── web/                           интерфейс: статические файлы
 │   ├── index.html, css/, js/
 │   └── vendor/                    локальные копии markdown-it, DOMPurify
@@ -71,7 +71,7 @@ pytest -m no_db
 ruff check .
 ```
 
-Текущее покрытие кода `app/` и `tools/` — **100 %**, 316 тестов (модульные, интеграционные на реальной СУБД, сквозные проверки `tools/db_init.py` / `tools/db_audit.py` запуском отдельным процессом и статические контрактные проверки интерфейса, включая синтаксис ES-модулей через Node.js). Тесты совместимы с MySQL 8.0 и MariaDB (имена колонок `information_schema` запрашиваются через алиасы). В CI (`.github/workflows/tests.yml`) ruff и pytest с покрытием выполняются на каждой ветке на MySQL 8.
+Текущее покрытие кода `app/` и `tools/` — **100 %**, 419 тестов (модульные, интеграционные на реальной СУБД, сквозные проверки `tools/db_init.py` / `tools/db_audit.py` запуском отдельным процессом и статические контрактные проверки интерфейса, включая синтаксис ES-модулей через Node.js). Тесты совместимы с MySQL 8.0 и MariaDB (имена колонок `information_schema` запрашиваются через алиасы). В CI (`.github/workflows/tests.yml`) ruff и pytest с покрытием выполняются на каждой ветке на MySQL 8.
 
 ## Сборка exe
 

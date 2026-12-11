@@ -16,6 +16,7 @@ from pydantic import BaseModel
 
 from app.config import Config, ConfigError, save_config, validate_config
 from app.db import DatabaseError, reset_engine
+from app.services import changes as changes_service
 
 router = APIRouter(prefix="/api/settings", tags=["settings"])
 
@@ -106,6 +107,9 @@ def put_settings(payload: SettingsPayload, request: Request):
         )
     # Обновить конфигурацию приложения и пересоздать соединение.
     request.app.state.config = candidate
+    # Режим работы с записями истории (confirm/auto) читает сервис
+    # изменений — обновляем и его (шаг 4.6: переключение режимов).
+    changes_service.set_config(candidate)
     try:
         reset_engine(candidate)
         db_state = "ок"

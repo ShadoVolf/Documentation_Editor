@@ -768,3 +768,42 @@ button.btn--danger { border-color: var(--danger); color: var(--danger); }
 @media (max-width: 640px) {
   .conflict-compare { grid-template-columns: 1fr; }
 }
+
+/* ------------------------------------------------------------------ */
+/* Мастер подключения (шаг 6.2)                                        */
+/* ------------------------------------------------------------------ */
+.setup-dialog { width: min(560px, 100%); }
+.setup-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px 14px;
+  margin-bottom: 10px;
+}
+.setup-grid label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--text-dim);
+  font-size: 13px;
+  min-width: 0;
+}
+.setup-grid input {
+  padding: 6px 10px;
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  color: var(--text);
+  font: inherit;
+  width: 100%;
+}
+.setup-grid input:focus { outline: none; border-color: var(--accent); }
+.setup-messages {
+  margin: 10px 0 0;
+  padding-left: 20px;
+  font-size: 13px;
+  color: var(--text);
+}
+.setup-messages li { margin-bottom: 3px; }
+@media (max-width: 640px) {
+  .setup-grid { grid-template-columns: 1fr; }
+}

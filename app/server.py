@@ -25,6 +25,7 @@ from app.api import images as images_api
 from app.api import programs as programs_api
 from app.api import revisions as revisions_api
 from app.api import settings as settings_api
+from app.api import setup as setup_api
 from app.api import sources as sources_api
 from app.config import Config
 from app.db import DatabaseError, check_connection, fetchone
@@ -137,6 +138,10 @@ def create_app(cfg: Config | None = None) -> FastAPI:
 
     # API настроек (шаг 1.2): чтение и сохранение config.ini.
     app.include_router(settings_api.router)
+
+    # API мастера первого запуска (шаг 6.2): проверка соединения
+    # и сохранение параметров подключения без правки config.ini вручную.
+    app.include_router(setup_api.router)
 
     # API программ (шаг 2.1): список из programs_type и карточка программы.
     app.include_router(programs_api.router)

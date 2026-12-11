@@ -116,6 +116,11 @@ export const api = {
   saveSettings: (settings) =>
     request("PUT", "/api/settings", { body: { settings } }),
 
+  // Мастер первого запуска (шаг 6.2): проверка соединения и
+  // сохранение параметров подключения в config.ini.
+  setupCheck: (payload) => request("POST", "/api/setup/check", { body: payload }),
+  setupSave: (payload) => request("POST", "/api/setup/save", { body: payload }),
+
   // Источники документации и импорт из GitHub (шаги 5.1–5.5).
   programSources: (programId) =>
     request("GET", `/api/programs/${programId}/sources`),

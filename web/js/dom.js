@@ -3,6 +3,14 @@
 // el("button", {class: "btn", type: "button", onClick: fn}, ["Текст"])
 // создаёт элемент, расставляет атрибуты и добавляет потомков.
 
+// Булевы атрибуты HTML: присутствие атрибута означает «истина», значения
+// «false» у них нет (selected="false" — всё равно selected). При значении
+// false атрибут не ставится вовсе, иначе <option selected="false">
+// превращается в выбранную опцию и вытесняет нужную.
+const BOOLEAN_ATTRS = new Set([
+  "selected", "checked", "disabled", "hidden", "readonly", "multiple", "autofocus",
+]);
+
 export function el(tag, attrs = {}, children = []) {
   const node = document.createElement(tag);
   for (const [key, value] of Object.entries(attrs)) {
@@ -12,7 +20,9 @@ export function el(tag, attrs = {}, children = []) {
     else if (key.startsWith("on") && typeof value === "function") {
       node.addEventListener(key.slice(2).toLowerCase(), value);
     } else if (key === "dataset") Object.assign(node.dataset, value);
-    else node.setAttribute(key, value);
+    else if (BOOLEAN_ATTRS.has(key)) {
+      if (value) node.setAttribute(key, "");
+    } else node.setAttribute(key, value);
   }
   for (const child of [children].flat()) {
     if (child === null || child === undefined) continue;

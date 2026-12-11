@@ -12,7 +12,7 @@ import { confirmBox, dialog, el } from "./dom.js";
 export function openHistory({ card, onRestored }) {
   const docId = card.ID;
 
-  const selectedId = el("span", { class: "tree-empty" });
+  const selectedId = el("span", { class: "tree-empty", text: "Выберите ревизию в таблице" });
   const fromSelect = el("select");
   const toSelect = el("select");
   const revisionViewer = el("div", { class: "history-viewer", "aria-readonly": "true" });
@@ -38,6 +38,7 @@ export function openHistory({ card, onRestored }) {
     el("div", { class: "images-block__controls", style: "margin-top:12px" }, [
       el("span", { class: "label", text: "Сравнить:" }),
       fromSelect, el("span", { text: "→" }), toSelect, compareButton,
+      selectedId,
     ]),
     el("h4", { text: "Выбранная ревизия (только чтение):" }),
     revisionViewer,

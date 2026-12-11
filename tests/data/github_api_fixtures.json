@@ -1,0 +1,120 @@
+{
+  "tree": {
+    "sha": "9fb0379998260967dc6e0f0f7f9d3bb1a1e0f2b6",
+    "url": "https://api.github.com/repos/example/docs/git/trees/9fb0379998260967dc6e0f0f7f9d3bb1a1e0f2b6",
+    "tree": [
+      {
+        "path": "README.md",
+        "mode": "100644",
+        "type": "blob",
+        "sha": "d5ac4a2e2fbe7f6a3e1a68d19d1a5e7d95b3b20d",
+        "size": 120,
+        "url": "https://api.github.com/repos/example/docs/git/blobs/d5ac4a2e2fbe7f6a3e1a68d19d1a5e7d95b3b20d"
+      },
+      {
+        "path": "docs",
+        "mode": "040000",
+        "type": "tree",
+        "sha": "31ca9b7c7b1d1d0e1a5b3f0b2e2b9b4a6d5e7f80",
+        "url": "https://api.github.com/repos/example/docs/git/trees/31ca9b7c7b1d1d0e1a5b3f0b2e2b9b4a6d5e7f80"
+      },
+      {
+        "path": "docs/overview.md",
+        "mode": "100644",
+        "type": "blob",
+        "sha": "e11a0b1c2d3e4f5061728394a5b6c7d8e9f0a1b2",
+        "size": 532,
+        "url": "https://api.github.com/repos/example/docs/git/blobs/e11a0b1c2d3e4f5061728394a5b6c7d8e9f0a1b2"
+      },
+      {
+        "path": "docs/guide",
+        "mode": "040000",
+        "type": "tree",
+        "sha": "6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b",
+        "url": "https://api.github.com/repos/example/docs/git/trees/6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b"
+      },
+      {
+        "path": "docs/guide/install.md",
+        "mode": "100644",
+        "type": "blob",
+        "sha": "b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d",
+        "size": 874,
+        "url": "https://api.github.com/repos/example/docs/git/blobs/b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d"
+      },
+      {
+        "path": "images/screenshot.png",
+        "mode": "100644",
+        "type": "blob",
+        "sha": "f0e1d2c3b4a5f6e7d8c9b0a1f2e3d4c5b6a7f8e9",
+        "size": 4517,
+        "url": "https://api.github.com/repos/example/docs/git/blobs/f0e1d2c3b4a5f6e7d8c9b0a1f2e3d4c5b6a7f8e9"
+      }
+    ],
+    "truncated": false
+  },
+  "truncated_tree": {
+    "sha": "1f2e3d4c5b6a7f8e9d0c1b2a3f4e5d6c7b8a9f0e",
+    "url": "https://api.github.com/repos/example/docs/git/trees/1f2e3d4c5b6a7f8e9d0c1b2a3f4e5d6c7b8a9f0e",
+    "tree": [
+      {
+        "path": "docs",
+        "mode": "040000",
+        "type": "tree",
+        "sha": "31ca9b7c7b1d1d0e1a5b3f0b2e2b9b4a6d5e7f80",
+        "url": "https://api.github.com/repos/example/docs/git/trees/31ca9b7c7b1d1d0e1a5b3f0b2e2b9b4a6d5e7f80"
+      }
+    ],
+    "truncated": true
+  },
+  "docs_subtree": {
+    "sha": "31ca9b7c7b1d1d0e1a5b3f0b2e2b9b4a6d5e7f80",
+    "url": "https://api.github.com/repos/example/docs/git/trees/31ca9b7c7b1d1d0e1a5b3f0b2e2b9b4a6d5e7f80",
+    "tree": [
+      {
+        "path": "docs/overview.md",
+        "mode": "100644",
+        "type": "blob",
+        "sha": "e11a0b1c2d3e4f5061728394a5b6c7d8e9f0a1b2",
+        "size": 532,
+        "url": "https://api.github.com/repos/example/docs/git/blobs/e11a0b1c2d3e4f5061728394a5b6c7d8e9f0a1b2"
+      },
+      {
+        "path": "docs/guide",
+        "mode": "040000",
+        "type": "tree",
+        "sha": "6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b",
+        "url": "https://api.github.com/repos/example/docs/git/trees/6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b"
+      },
+      {
+        "path": "docs/guide/install.md",
+        "mode": "100644",
+        "type": "blob",
+        "sha": "b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d",
+        "size": 874,
+        "url": "https://api.github.com/repos/example/docs/git/blobs/b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d"
+      }
+    ],
+    "truncated": false
+  },
+  "commit": {
+    "sha": "7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d",
+    "node_id": "C_kwDOABC123",
+    "commit": {
+      "message": "Документация: обновлено руководство по установке",
+      "author": { "name": "Example", "date": "2026-12-10T12:00:00Z" }
+    },
+    "url": "https://api.github.com/repos/example/docs/commits/7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d"
+  },
+  "rate_limit_403": {
+    "message": "API rate limit exceeded for 192.0.2.1.",
+    "documentation_url": "https://docs.github.com/rest/overview/resources-in-the-rest-api#rate-limiting"
+  },
+  "not_found_404": {
+    "message": "Not Found",
+    "documentation_url": "https://docs.github.com/rest"
+  },
+  "too_large_403": {
+    "message": "This file is too large to be fetched through the API",
+    "errors": [{ "code": "too_large" }]
+  }
+}

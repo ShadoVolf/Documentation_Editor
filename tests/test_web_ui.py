@@ -15,11 +15,12 @@ from app.server import create_app, web_dir
 
 pytestmark = pytest.mark.no_db
 
-# Модули интерфейса (шаг 3.1: ES-модули без сборки; шаг 4.6: изменения, настройки).
+# Модули интерфейса (шаг 3.1: ES-модули без сборки; шаг 4.6: изменения,
+# настройки; шаг 5.1–5.5: источники и импорт из GitHub).
 JS_MODULES = (
     "api.js", "app.js", "changes.js", "conflict.js", "dom.js", "editor.js",
-    "history.js", "images-block.js", "markup.js", "settings.js", "tree.js",
-    "viewer.js",
+    "history.js", "images-block.js", "markup.js", "settings.js", "sources.js",
+    "tree.js", "viewer.js",
 )
 
 
@@ -44,7 +45,8 @@ class TestLayout:
             'id="edit-button"',              # кнопка «Редактировать»
             'id="new-button"',               # кнопка «Новая»
             'id="history-button"',
-            'id="changes-button"',           # панель «Изменения» (шаг 4.6)
+            'id="sources-button"',         # импорт из GitHub (шаг 5.1)
+            'id="changes-button"',         # панель «Изменения» (шаг 4.6)
             'id="changes-badge"',            # счётчик записей на кнопке
             'id="settings-button"',          # настройки (шаг 4.6)
             'id="doc-count"',                # строка состояния «Статей: N»
@@ -307,3 +309,80 @@ class TestVerificationFixes:
         assert '"selected"' in dom_js
         # Проверка поведения на живом конструкторе недоступна без браузера;
         # правило зафиксировано контрактом и проверено в браузере (этап 3).
+
+
+class TestSourcesContracts:
+    """Контракты модулей импорта из GitHub (шаги 5.1–5.6)."""
+
+    def read(self, name: str) -> str:
+        return (web_dir() / "js" / name).read_text(encoding="utf-8")
+
+    def test_github_button_wired(self):
+        """Шаг 5.1: кнопка «GitHub…» открывает панель источников программы."""
+        html = (web_dir() / "index.html").read_text(encoding="utf-8")
+        app_js = self.read("app.js")
+        assert 'id="sources-button"' in html
+        assert "GitHub…" in html
+        assert "openSourcesPanel" in app_js
+        assert "Выберите программу: источники привязываются к программе." in app_js
+
+    def test_sources_panel_form(self):
+        """Шаг 5.1: форма источника — владелец, репозиторий, ветка, папка, маска."""
+        sources = self.read("sources.js")
+        for fragment in [
+            "Владелец", "Репозиторий", "Ветка", "Папка", "Маска файлов",
+            "main", "*.md",
+        ]:
+            assert fragment in sources, fragment
+        assert "addSource" in sources and "updateSource" in sources
+        assert "deleteSource" in sources
+
+    def test_preview_dialog_rules(self):
+        """Шаг 5.3: таблица файлов с флажками, состояния, счётчики."""
+        sources = self.read("sources.js")
+        assert "previewSource" in sources
+        assert "Импортировать выбранные" in sources
+        assert "STATE_COLORS" in sources                 # цвета состояний
+        for state in ["new", "changed", "unchanged", "conflict", "skipped"]:
+            assert state in sources, state
+        assert "новых:" in sources and "изменённых:" in sources
+
+    def test_job_progress_rules(self):
+        """Шаг 5.4: ход импорта в фоне, итог, единый диалог записей (5.6)."""
+        sources = self.read("sources.js")
+        assert "importSource" in sources and "job(" in sources
+        assert "Обработано" in sources
+        assert "Итог: импортировано" in sources
+        assert "ошибок" in sources
+        # один диалог предлагаемых записей на весь импорт (шаг 5.6)
+        assert "openDraftsDialog" in sources
+        assert "Предлагаемые записи (" in sources
+
+    def test_conflicts_screen_rules(self):
+        """Шаг 5.5: сравнение версий и две кнопки разрешения."""
+        sources = self.read("sources.js")
+        assert "programConflicts" in sources and "resolveConflict" in sources
+        assert "Взять из GitHub" in sources
+        assert "Оставить локальную версию" in sources
+        assert "Локальная версия" in sources and "Версия из GitHub" in sources
+
+    def test_sources_api_client_rules(self):
+        """Шаги 5.1–5.5: клиент API обращается к источникам, заданиям, конфликтам."""
+        api_js = self.read("api.js")
+        for fragment in [
+            "/api/programs/${programId}/sources",
+            "/api/sources/${sourceId}",
+            "/api/sources/${sourceId}/preview",
+            "/api/sources/${sourceId}/import",
+            "/api/jobs/${jobId}",
+            "/api/programs/${programId}/conflicts",
+            "/api/conflicts/${docId}/resolve",
+        ]:
+            assert fragment in api_js, fragment
+
+    def test_settings_token_field(self):
+        """Шаг 5.1: токен GitHub вводится в настройках и не читается из API."""
+        settings = self.read("settings.js")
+        assert "github.token" in settings
+        assert "type: \"password\"" in settings
+        assert "токен задан" in settings          # состояние скрыто, значение не подставляется

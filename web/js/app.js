@@ -12,6 +12,7 @@ import { el } from "./dom.js";
 import { openEditor } from "./editor.js";
 import { openHistory } from "./history.js";
 import { openSettings } from "./settings.js";
+import { openSourcesPanel } from "./sources.js";
 import { renderTree } from "./tree.js";
 import { renderArticle, renderEmpty } from "./viewer.js";
 
@@ -37,6 +38,7 @@ const elements = {
   editButton: document.getElementById("edit-button"),
   newButton: document.getElementById("new-button"),
   historyButton: document.getElementById("history-button"),
+  sourcesButton: document.getElementById("sources-button"),
   changesButton: document.getElementById("changes-button"),
   changesBadge: document.getElementById("changes-badge"),
   settingsButton: document.getElementById("settings-button"),
@@ -326,6 +328,29 @@ elements.historyButton.addEventListener("click", () => {
       await loadTree();
       await openDoc(state.card.ID, { silent: true });
       await offerDraftsAfterSave();
+    },
+  });
+});
+
+// Панель «GitHub…»: источники и импорт технической документации (шаг 5.1).
+// Импорт создаёт статьи вида «Техническая», поэтому кнопка работает
+// при выбранной программе (у общих статей программы нет).
+elements.sourcesButton.addEventListener("click", () => {
+  if (!state.programId || state.programId <= 0) {
+    showStatusError("Выберите программу: источники привязываются к программе.");
+    return;
+  }
+  showStatusError("");
+  openSourcesPanel({
+    programId: state.programId,
+    programName: programName(),
+    onDocsChanged: () => {
+      loadTree();
+      refreshChangesBadge();
+    },
+    onDraftsChanged: (count) => {
+      elements.changesBadge.textContent = String(count);
+      elements.changesBadge.hidden = count === 0;
     },
   });
 });

@@ -25,6 +25,7 @@ from app.api import images as images_api
 from app.api import programs as programs_api
 from app.api import revisions as revisions_api
 from app.api import settings as settings_api
+from app.api import sources as sources_api
 from app.config import Config
 from app.db import DatabaseError, check_connection, fetchone
 from app.services import changes as changes_service
@@ -152,6 +153,10 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     # API изменений (шаг 4.1): история программы, ручное добавление,
     # предложенные записи и их утверждение/отклонение.
     app.include_router(changes_api.router)
+
+    # API источников, импорта из GitHub и конфликтов (шаги 5.1–5.5):
+    # источники программы, просмотр файлов, задание импорта, конфликты.
+    app.include_router(sources_api.router)
 
     # Извлечение записей об обновлениях (шаг 4.5): после каждого
     # сохранения статьи предложенные записи попадают в очередь

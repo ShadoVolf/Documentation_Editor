@@ -115,4 +115,23 @@ export const api = {
   settings: () => request("GET", "/api/settings"),
   saveSettings: (settings) =>
     request("PUT", "/api/settings", { body: { settings } }),
+
+  // Источники документации и импорт из GitHub (шаги 5.1–5.5).
+  programSources: (programId) =>
+    request("GET", `/api/programs/${programId}/sources`),
+  addSource: (programId, payload) =>
+    request("POST", `/api/programs/${programId}/sources`, { body: payload }),
+  updateSource: (sourceId, payload) =>
+    request("PUT", `/api/sources/${sourceId}`, { body: payload }),
+  deleteSource: (sourceId) =>
+    request("DELETE", `/api/sources/${sourceId}`),
+  previewSource: (sourceId) =>
+    request("POST", `/api/sources/${sourceId}/preview`, { body: {} }),
+  importSource: (sourceId, paths) =>
+    request("POST", `/api/sources/${sourceId}/import`, { body: { Paths: paths } }),
+  job: (jobId) => request("GET", `/api/jobs/${jobId}`),
+  programConflicts: (programId) =>
+    request("GET", `/api/programs/${programId}/conflicts`),
+  resolveConflict: (docId, action) =>
+    request("POST", `/api/conflicts/${docId}/resolve`, { body: { Action: action } }),
 };

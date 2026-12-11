@@ -1757,3 +1757,33 @@ class TestSearchDocs:
         page.locator("#search-query").fill("ноутбук")
         page.locator("#search-query").press("Enter")
         expect(dialog).to_contain_text("Ничего не найдено")
+
+
+# ----------------------------------------------------------------------
+# Встраиваемая страница документации
+# ----------------------------------------------------------------------
+@pytest.mark.e2e
+class TestEmbedPage:
+    """Сценарий 15 раздела 10.3 плана (шаг 10.5): встраиваемая страница
+    документации одной программы — только чтение, без правки."""
+
+    def test_15_embed_page(self, page, prepared_schema, server_url):
+        program_id, other_id = seed_programs(prepared_schema, [PROGRAM, OTHER_PROGRAM])
+        card = _create_doc(server_url, program_id, "e2e/embed", "Обзор системы",
+                           "Текст обзорной статьи.")
+        _create_doc(server_url, other_id, "e2e/other", "Чужая статья",
+                    "Статья другой программы.")
+
+        page.goto(f"{server_url}/embed.html?program={program_id}&kind=user&doc={card['ID']}")
+        expect(page.locator("#embed-title")).to_have_text(PROGRAM["name"])
+        expect(page.locator("#embed-view .article__title")).to_have_text("Обзор системы")
+        # только чтение: кнопок редактора нет, чужая программа не видна
+        expect(page.locator("#edit-button")).to_have_count(0)
+        expect(page.locator("#new-button")).to_have_count(0)
+        expect(page.locator("#embed-tree")).not_to_contain_text("Чужая статья")
+        # переход между статьями и адрес «Открыть в редакторе»
+        expect(page.locator("#embed-open")).to_have_attribute(
+            "href", f"/#program={program_id}&kind=user&doc={card['ID']}")
+        # без параметра doc открывается первая статья
+        page.goto(f"{server_url}/embed.html?program={program_id}")
+        expect(page.locator("#embed-view .article__title")).to_have_text("Обзор системы")

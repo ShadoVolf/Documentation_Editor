@@ -20,9 +20,9 @@ pytestmark = pytest.mark.no_db
 # по паролю и пользователи).
 JS_MODULES = (
     "api.js", "app.js", "changes.js", "conflict.js", "dom.js", "editor.js",
-    "export.js", "history.js", "images-block.js", "login.js", "markup.js",
-    "publish.js", "releases.js", "search.js", "settings.js", "setup.js",
-    "sources.js", "tree.js", "users.js", "viewer.js",
+    "embed.js", "export.js", "history.js", "images-block.js", "login.js",
+    "markup.js", "publish.js", "releases.js", "search.js", "settings.js",
+    "setup.js", "sources.js", "tree.js", "users.js", "viewer.js",
 )
 
 
@@ -854,3 +854,31 @@ class TestSearchUi:
         api_js = read_js("api.js")
         assert 'search: (q, { programId = null, kind = null, limit = 30 } = {}) =>' in api_js
         assert 'request("GET", "/api/search"' in api_js
+
+
+class TestEmbedUi:
+    """Встраиваемая страница документации (шаг 10.2)."""
+
+    def test_embed_page_is_served(self, client):
+        app_db.set_engine(None)
+        from app.config import Config
+        from app.server import create_app
+
+        browser = TestClient(create_app(Config()), base_url="http://127.0.0.1")
+        html = browser.get("/embed.html").text
+        for fragment in ['id="embed-title"', 'id="embed-tree"', 'id="embed-view"',
+                         'id="embed-open"', "/js/embed.js", "Открыть в редакторе"]:
+            assert fragment in html, fragment
+        # только чтение: кнопок редактора нет
+        assert 'id="edit-button"' not in html
+        assert 'id="new-button"' not in html
+
+    def test_embed_module_rules(self):
+        embed_js = read_js("embed.js")
+        for fragment in [
+            "new URLSearchParams(location.search)",
+            'programId, kind', "renderTree(", "renderArticle(",
+            'api.get(`/api/programs/${programId}`)', "api.docs({ programId, kind })",
+            "api.doc(id)", "/#program=${programId}&kind=${kind}&doc=${id}",
+        ]:
+            assert fragment in embed_js, fragment

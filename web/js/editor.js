@@ -137,7 +137,15 @@ export function openEditor({ mode, card = null, programId = 0, kind = "user", on
   // --- Блок «Изображения» (шаг 3.5) ---------------------------------
   const imagesBlock = buildImagesBlock({
     get card() { return working; },
-    ensureSaved: () => save({ keepOpen: true }),
+    ensureSaved: async () => {
+      const saved = await save({ keepOpen: true });
+      if (!saved) {
+        // Статья не сохранилась (пустой Slug или заголовок): загрузка
+        // изображения невозможна, но текст пользователя не теряется.
+        throw new Error("проверьте поля Slug и Заголовок и сохраните статью.");
+      }
+      return saved;
+    },
     insertMarker: (placeholder) => {
       if (!textarea.value.includes(`[[img:${placeholder}]]`)) {
         insertAtCursor(textarea, `[[img:${placeholder}]]`);

@@ -172,3 +172,75 @@ class TestModuleContracts:
         assert "URLSearchParams" in app_js
         assert "history.replaceState" in app_js
         assert "program" in app_js and "kind" in app_js and "doc" in app_js
+
+
+class TestVerificationFixes:
+    """Контракты правок по итогам независимой проверки этапа 3 (11.12.2026).
+
+    Проверка в браузере выявила четыре недочёта; правки зафиксированы
+    этими контрактами, чтобы поведение не откатилось.
+    """
+
+    def read(self, name: str) -> str:
+        return (web_dir() / "js" / name).read_text(encoding="utf-8")
+
+    def test_upload_rejected_when_article_unsaved(self):
+        """Шаг 3.5: несохранённая статья — понятное сообщение, текст не теряется.
+
+        Загрузка изображения в ещё не сохранённую статью с пустым Slug или
+        заголовком сообщает причину, а не внутреннюю ошибку.
+        """
+        editor = self.read("editor.js")
+        assert "ensureSaved" in editor
+        assert "проверьте поля Slug и Заголовок" in editor
+        block = self.read("images-block.js")
+        assert "Сначала сохраните статью" in block
+
+    def test_new_article_deletable_from_editor(self):
+        """Шаг 3.4: удаление статьи, созданной через «Новая», обновляет страницу.
+
+        Статья после первого сохранения существует — удаление из того же
+        диалога должно обновить дерево и область просмотра.
+        """
+        app_js = self.read("app.js")
+        assert "не бывает" not in app_js                      # прежняя заглушка удалена
+        assert app_js.count('"Статья удалена."') == 2        # оба обработчика onDeleted
+
+    def test_history_shows_selected_revision(self):
+        """Шаг 3.6: выбранный номер ревизии показывается, элемент не «мёртвый»."""
+        history = self.read("history.js")
+        assert "Выберите ревизию в таблице" in history
+        assert "Выбрана ревизия №" in history
+
+    def test_js_modules_parse_as_es_modules(self, tmp_path):
+        """Все модули интерфейса — синтаксически корректные ES-модули.
+
+        Проверяется Node.js (node --check); при его отсутствии тест
+        пропускается — в CI GitHub Actions Node предустановлен.
+        """
+        import shutil
+        import subprocess
+
+        if shutil.which("node") is None:
+            pytest.skip("Node.js недоступен: проверка синтаксиса модулей пропущена")
+        for name in JS_MODULES:
+            module = tmp_path / name.replace(".js", ".mjs")
+            module.write_text(self.read(name), encoding="utf-8")
+            result = subprocess.run(
+                ["node", "--check", str(module)], capture_output=True, text=True
+            )
+            assert result.returncode == 0, f"{name}: {result.stderr}"
+
+    def test_dom_boolean_attributes(self):
+        """Вид документации в редакторе не перепрыгивает на «Техническую».
+
+        Булевы атрибуты (selected) при значении false не ставятся вовсе:
+        разметка <option selected="false"> означает ВЫБРАННУЮ опцию, и
+        последняя опция («Техническая») вытесняла выбранную пользователем —
+        каждое сохранение меняло вид документации статьи.
+        """
+        dom_js = self.read("dom.js")
+        assert "BOOLEAN_ATTRS" in dom_js
+        assert '"selected"' in dom_js
+        # Проверка поведения на живом конструкторе недоступна без браузера;
+        # правило зафиксировано контрактом и проверено в браузере (этап 3).

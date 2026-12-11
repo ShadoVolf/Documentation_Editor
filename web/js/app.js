@@ -261,7 +261,16 @@ elements.newButton.addEventListener("click", () => {
       loadTree();
       writeLocation();
     },
-    onDeleted: () => { /* новая статья удаляется до первого сохранения — не бывает */ },
+    // После первого сохранения статья существует и может быть удалена
+    // из того же диалога: дерево и область просмотра обновляются.
+    onDeleted: () => {
+      state.card = null;
+      renderEmpty(elements.viewPane, "Статья удалена.");
+      loadTree({ keepSelection: false }).then(() => {
+        if (state.card) renderArticle(elements.viewPane, state.card);
+      });
+      writeLocation();
+    },
   });
 });
 

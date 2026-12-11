@@ -98,6 +98,8 @@ export function buildImagesBlock(state) {
       try {
         card = await state.ensureSaved();
       } catch (error) {
+        // Сообщение самого ensureSaved уже содержит причину
+        // (пустой Slug или заголовок); текст статьи не теряется.
         message.textContent = `Сначала сохраните статью: ${error.message}`;
         return;
       }

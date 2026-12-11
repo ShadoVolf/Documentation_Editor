@@ -9,7 +9,7 @@ GET /api/docs/{id}/images — список, GET /api/docs/{id}/images/{ph} —
 
 Правила модуля Documentation: расширения .png, .jpg, .jpeg, .bmp без
 учёта регистра; лимит размера из config.ini (limits.max_image_mb);
-имя плейсхолдера — латиница, цифры, «_», «-», «.».
+имя плейсхолдера — буквы (латиница и кириллица), цифры, «_», «-», «.».
 """
 from __future__ import annotations
 
@@ -29,8 +29,8 @@ router = APIRouter(prefix="/api/docs/{doc_id}/images", tags=["images"])
 # Допустимые расширения и соответствующие типы по сигнатуре.
 ALLOWED_EXTENSIONS = frozenset({".png", ".jpg", ".jpeg", ".bmp"})
 
-# Имя плейсхолдера: латиница, цифры, «_», «-», «.».
-PLACEHOLDER_RE = re.compile(r"^[A-Za-z0-9_\-.]+$")
+# Имя плейсхолдера: буквы (латиница и кириллица), цифры, «_», «-», «.» (план, шаг 2.5).
+PLACEHOLDER_RE = re.compile(r"^[\w\-.]+$")
 
 # Сигнатуры файлов для определения типа (§ «определение типа файла»).
 _SIGNATURES: tuple[tuple[bytes, str], ...] = (
@@ -141,7 +141,7 @@ async def upload_image(
     if not placeholder or not PLACEHOLDER_RE.match(placeholder):
         return _error(
             400,
-            "Имя плейсхолдера состоит из латинских букв, цифр, «_», «-» и «.».",
+            "Имя плейсхолдера состоит из букв (латиница и кириллица), цифр, «_», «-» и «.».",
         )
 
     unique = _unique_placeholder(doc_id, placeholder)

@@ -111,6 +111,21 @@ class TestUpload:
         assert response.status_code == 400
         assert "плейсхолдера" in response.json()["detail"]
 
+    def test_cyrillic_placeholder_accepted(self, client, doc):
+        """План, шаг 2.5: правило плейсхолдера `^[\\w\\-.]+$` допускает кириллицу.
+
+        Кириллические плейсхолдеры встречаются в данных модуля; маркер в
+        тексте статьи и файл изображения работают с ними одинаково.
+        """
+        response = upload(client, doc["ID"], "shot.png", PNG_1PX, placeholder="главный-экран")
+        assert response.status_code == 200
+        assert response.json()["placeholder"] == "главный-экран"
+        card = client.get(f"/api/docs/{doc['ID']}").json()
+        assert "[[img:главный-экран]]" in card["Content"]
+        file = client.get(f"/api/docs/{doc['ID']}/images/главный-экран")
+        assert file.status_code == 200
+        assert file.content == PNG_1PX
+
     def test_same_name_gets_suffix(self, client, doc):
         first = upload(client, doc["ID"], "shot.png", PNG_1PX)
         second = upload(client, doc["ID"], "shot.png", PNG_1PX)

@@ -46,10 +46,18 @@ jobs:
           $psi.RedirectStandardError = $true
           $psi.UseShellExecute = $false
           $p = [System.Diagnostics.Process]::Start($psi)
+          # Вывод exe читается в фоновых задачах, чтобы буферы не переполнились;
+          # при сбое он печатается в журнал целиком.
+          $outTask = $p.StandardOutput.ReadToEndAsync()
+          $errTask = $p.StandardError.ReadToEndAsync()
           $sw = [System.Diagnostics.Stopwatch]::StartNew()
           $ok = $false
           while ($sw.Elapsed.TotalSeconds -lt 180) {
             if ($p.HasExited) {
+              Write-Host "=== STDOUT exe ==="
+              Write-Host $outTask.Result
+              Write-Host "=== STDERR exe ==="
+              Write-Host $errTask.Result
               throw "exe завершился раньше времени с кодом $($p.ExitCode)"
             }
             try {
@@ -59,6 +67,10 @@ jobs:
             } catch { Start-Sleep -Milliseconds 500 }
           }
           if (-not $ok) {
+            Write-Host "=== STDOUT exe ==="
+            Write-Host $outTask.Result
+            Write-Host "=== STDERR exe ==="
+            Write-Host $errTask.Result
             try { $p.Kill() } catch {}
             throw "Сервер не ответил на /api/health за 180 секунд"
           }

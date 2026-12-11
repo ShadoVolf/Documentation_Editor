@@ -321,6 +321,33 @@ class TestDiffRules:
             "Обновлены изображения в статье «Статья»",
         ]
 
+    def test_markdown_image_line_is_image(self):
+        """Строка из одной Markdown-картинки — то же, что строка маркера:
+        замена даёт одну запись про изображения на статью, а не «!Подпись»
+        отдельной записью (этап 8)."""
+        before = "# Обзор\n\nГлавное окно.\n\n[[img:screen]]\n"
+        after = "# Обзор\n\nГлавное окно.\n\n![Главное окно](../images/screen.png)\n"
+        records = extract_from_diff(before, after, "Статья")
+        assert [record.text for record in records] == [
+            "Обновлены изображения в статье «Статья»"
+        ]
+
+    def test_removed_markdown_image_with_paragraph(self):
+        before = "# Обзор\n\nСтарый абзац.\n\n![Схема](images/schema.png)\n"
+        after = "# Обзор\n\nНовый абзац.\n"
+        records = extract_from_diff(before, after, "Статья")
+        assert [record.text for record in records] == [
+            "Новый абзац.", "Обновлены изображения в статье «Статья»"
+        ]
+
+    def test_markdown_image_inside_paragraph_is_text(self):
+        """Картинка внутри абзаца с текстом — обычная правка абзаца:
+        в записи остаётся подпись картинки без восклицательного знака."""
+        before = "# Обзор\n\nСм. схему на рисунке.\n"
+        after = "# Обзор\n\nСм. ![Схема окна](images/screen.png).\n"
+        records = extract_from_diff(before, after, "Статья")
+        assert [record.text for record in records] == ["См. Схема окна."]
+
     def test_changelog_change_only_no_diff_records(self):
         """Изменился только блок изменений — сравнение ревизий молчит."""
         before = "# Статья\n\nАбзац.\n\n## История изменений\n- пункт\n"

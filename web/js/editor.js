@@ -29,16 +29,24 @@ export function openEditor({ mode, card = null, programId = 0, kind = "user", on
   let dirty = false;
   let closed = false;
 
+  // Поля связаны с подписями (for/id): щелчок по подписи переносит
+  // фокус, экранный диктор называет поле; по id их находят сценарии.
   const slugInput = el("input", {
-    type: "text", value: card ? card.Slug : "", placeholder: "spec_editor/overview",
-    autocomplete: "off", spellcheck: "false",
+    type: "text", id: "editor-slug", value: card ? card.Slug : "",
+    placeholder: "spec_editor/overview", autocomplete: "off", spellcheck: "false",
   });
   if (card) slugInput.disabled = true;  // Slug существующей статьи не редактируется
 
-  const titleInput = el("input", { type: "text", value: card ? card.Title : "", autocomplete: "off" });
-  const sectionInput = el("input", { type: "text", value: card ? card.Section : "Общее", autocomplete: "off" });
-  const orderInput = el("input", { type: "number", value: String(card ? card.SortOrder : 0) });
-  const kindSelect = el("select", {}, [
+  const titleInput = el("input", {
+    type: "text", id: "editor-title", value: card ? card.Title : "", autocomplete: "off",
+  });
+  const sectionInput = el("input", {
+    type: "text", id: "editor-section", value: card ? card.Section : "Общее", autocomplete: "off",
+  });
+  const orderInput = el("input", {
+    type: "number", id: "editor-order", value: String(card ? card.SortOrder : 0),
+  });
+  const kindSelect = el("select", { id: "editor-kind" }, [
     el("option", { value: "user", text: "Пользовательская", selected: !card || card.Kind === "user" }),
     el("option", { value: "tech", text: "Техническая", selected: card && card.Kind === "tech" }),
   ]);
@@ -53,17 +61,19 @@ export function openEditor({ mode, card = null, programId = 0, kind = "user", on
   const errors = {};
   const formRows = [];
   for (const [label, name, input] of fields) {
-    const error = el("div", { class: "field-error", role: "alert" });
+    const error = el("div", {
+      class: "field-error", role: "alert", id: `editor-error-${name.toLowerCase()}`,
+    });
     errors[name] = error;
-    formRows.push(el("label", { text: label }), input, error);
+    formRows.push(el("label", { for: input.id, text: label }), input, error);
   }
   const form = el("div", { class: "form-grid" }, formRows);
 
   // --- Текст с живым предпросмотром ---------------------------------
-  const textarea = el("textarea", { spellcheck: "false" });
+  const textarea = el("textarea", { spellcheck: "false", id: "editor-text", "aria-label": "Текст статьи" });
   textarea.value = card ? card.Content || "" : "";
 
-  const preview = el("div", { class: "editor-preview" });
+  const preview = el("div", { class: "editor-preview", id: "editor-preview" });
   const workspace = el("div", { class: "editor-workspace mode-text" }, [
     el("div", { class: "editor-text" }, [textarea]),
     preview,
@@ -165,7 +175,9 @@ export function openEditor({ mode, card = null, programId = 0, kind = "user", on
   });
   if (!card) deleteButton.style.display = "none";
 
-  const { backdrop, body, footer } = dialog("Редактирование статьи", { onClose: closeDialog });
+  const { backdrop, body, footer } = dialog("Редактирование статьи", {
+    onClose: closeDialog, id: "editor-dialog",
+  });
   const generalError = el("p", { class: "field-error", role: "alert" });
   body.append(form, generalError, insertPanel, viewSwitch, workspace, imagesBlock.block);
   footer.append(

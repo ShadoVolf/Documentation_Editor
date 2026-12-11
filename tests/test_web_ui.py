@@ -311,6 +311,128 @@ class TestVerificationFixes:
         # правило зафиксировано контрактом и проверено в браузере (этап 3).
 
 
+class TestStage8Fixes:
+    """Контракты правок независимой проверки этапов 0–7 (этап 8, 11.12.2026).
+
+    Проверка в браузере (сквозные сценарии Playwright) выявила недочёты
+    интерфейса; поведение закреплено в tests/test_e2e_playwright.py, а здесь
+    зафиксированы сами правила, чтобы они не откатились без браузера.
+    """
+
+    def read(self, name: str) -> str:
+        return (web_dir() / "js" / name).read_text(encoding="utf-8")
+
+    def run_node_functions(self, app_js: str, name: str, script: str) -> str:
+        """Исполнить в Node.js функцию из app.js и вернуть её вывод.
+
+        Функция вырезается из модуля вместе с определением (от строки
+        `function name(` до закрывающей скобки в начале строки) и
+        запускается вместе с проверочным сценарием. Без Node.js тест
+        пропускается — в CI GitHub Actions Node предустановлен.
+        """
+        import shutil
+        import subprocess
+
+        if shutil.which("node") is None:
+            pytest.skip("Node.js недоступен: проверка поведения пропущена")
+        start = app_js.index(f"function {name}(")
+        end = app_js.index("\n}\n", start) + 3
+        result = subprocess.run(
+            ["node", "--input-type=module", "-e", app_js[start:end] + "\n" + script],
+            capture_output=True, text=True,
+        )
+        assert result.returncode == 0, result.stderr
+        return result.stdout.strip()
+
+    def test_picker_listeners_bound_once(self):
+        """После щелчка по «Обновить» список программ не закрывался сам:
+
+        слушатели выбора программы добавлялись при каждой перерисовке
+        списка; теперь они привязаны один раз, перерисовка только строит список.
+        """
+        app_js = self.read("app.js")
+        assert app_js.count("elements.programButton.addEventListener") == 1
+        assert app_js.count("elements.programSearch.addEventListener") == 1
+        filter_body = app_js.split("function applyProgramFilter(")[1].split("\nfunction ")[0]
+        assert "addEventListener" not in filter_body
+
+    def test_program_count_plural_forms(self):
+        """«1 статей» в списке программ → форма слова по числу."""
+        app_js = self.read("app.js")
+        assert "articlesLabel(option.DocCount)" in app_js
+        assert self.run_node_functions(
+            app_js, "articlesLabel",
+            'console.log([0, 1, 2, 5, 11, 21, 22, 25, 111, 121, 124]'
+            '.map((n) => `${n} ${articlesLabel(n)}`).join("; "));',
+        ) == ("0 статей; 1 статья; 2 статьи; 5 статей; 11 статей; 21 статья; "
+              "22 статьи; 25 статей; 111 статей; 121 статья; 124 статьи")
+
+    def test_non_numeric_address_parameter(self):
+        """Адрес #program=abc давал NaN в идентификаторе программы; теперь null."""
+        app_js = self.read("app.js")
+        assert "parseId(params.get(\"program\"))" in app_js
+        assert "parseId(params.get(\"doc\"))" in app_js
+        assert self.run_node_functions(
+            app_js, "parseId",
+            'console.log([null, "", "  ", "abc", "12", "7x", "-3"]'
+            '.map((v) => String(parseId(v))).join("; "));',
+        ) == "null; null; null; null; 12; 7; -3"
+
+    def test_single_editor_dialog(self):
+        """Повторный щелчок по «Новая» при открытом редакторе не наслаивает
+        второй диалог поверх первого."""
+        app_js = self.read("app.js")
+        assert app_js.count("openEditorSingle({") == 2       # «Редактировать» и «Новая»
+        assert "editorBackdrop.isConnected" in app_js
+        assert "id: \"editor-dialog\"" in self.read("editor.js")
+
+    def test_drafts_dialog_passes_remaining_count(self):
+        """Счётчик на кнопке «Изменения» после подтверждения записей
+        показывает число ожидающих записей, а не «undefined»; второй
+        экземпляр диалога на страницу не открывается."""
+        changes_js = self.read("changes.js")
+        assert "onDone(rows.length)" in changes_js
+        assert "getElementById(\"drafts-dialog\")" in changes_js
+
+    def test_search_field_shrinks_with_toolbar(self):
+        """При ширине окна 1280–1366 px кнопка «Обновить» вылезала из блока
+        поиска и оказывалась под «Редактировать»: поле поиска сжимается."""
+        css_text = (web_dir() / "css" / "app.css").read_text(encoding="utf-8")
+        rule = css_text.split(".toolbar__search input {")[1].split("}")[0]
+        assert "min-width: 0" in rule
+        assert "flex: 1 1 0" in rule
+
+    def test_import_refreshes_tree_and_article(self):
+        """После импорта и разрешения конфликта версий дерево и открытая
+        статья показывают новый текст без щелчка по «Обновить»; после
+        «Взять из GitHub» записи предлагаются в едином диалоге."""
+        app_js = self.read("app.js")
+        handler = app_js.split("onDocsChanged: async () => {")[1].split("\n    },")[0]
+        assert "await loadTree();" in handler
+        assert "openDoc(state.card.ID, { silent: true })" in handler
+        sources_js = self.read("sources.js")
+        assert "onResolved" in sources_js
+        assert "openDraftsDialog({ programId, onDone: onDraftsChanged })" in sources_js
+
+    def test_dialog_ids_for_scenarios(self):
+        """Диалоги находят по id сценарии и экранные дикторы, а не по
+        порядку элементов; у поля «Сравнение» истории тоже есть id."""
+        assert 'id: "conflict-dialog"' in self.read("conflict.js")
+        assert 'id: "history-diff"' in self.read("history.js")
+        dom_js = self.read("dom.js")
+        assert "export function dialog(title, { onClose, id } = {})" in dom_js
+        editor_js = self.read("editor.js")
+        for field_id in ("editor-slug", "editor-title", "editor-text"):
+            assert f'id: "{field_id}"' in editor_js
+
+    def test_restore_confirmation_names_revision(self):
+        """Подтверждение восстановления версии называет номер новой ревизии
+        и обещает сохранить старые, а не «откатывает» статью молча."""
+        history_js = self.read("history.js")
+        assert "сохранится как новая ревизия №" in history_js
+        assert "Старые ревизии не изменятся." in history_js
+
+
 class TestSourcesContracts:
     """Контракты модулей импорта из GitHub (шаги 5.1–5.6)."""
 

@@ -647,7 +647,8 @@ def queue_changes_for_doc(doc_id: int, prev_rev: dict | None, new_rev: dict) -> 
 
     В режиме `auto` пункты блока изменений записываются в историю
     сразу (раздел 7.2); записи по сравнению ревизий и в режиме
-    `confirm` все записи ждут подтверждения.
+    `confirm` все записи ждут подтверждения. Запись, уже имеющаяся
+    в истории программы, не предлагается (шаг 5.6).
     """
     doc = docs_service.get_doc(doc_id)
     if doc is None or doc["ProgramID"] <= 0:
@@ -662,6 +663,10 @@ def queue_changes_for_doc(doc_id: int, prev_rev: dict | None, new_rev: dict) -> 
     auto = cfg.changes_mode == "auto"
     created: list[int] = []
     for record in records:
+        # Запись, уже имеющаяся в истории программы, не предлагается
+        # (шаг 5.6): в том числе запись, созданная вне редактора.
+        if _find_history_row(doc["ProgramID"], record.text) is not None:
+            continue
         digest = text_hash(doc["ProgramID"], record.text)
         existing = fetchone(
             "SELECT `ID` FROM `doc_change_entry` "

@@ -31,10 +31,12 @@ export function el(tag, attrs = {}, children = []) {
   return node;
 }
 
-/** Панель диалога: каркас «шапка — тело — подвал». */
-export function dialog(title, { onClose } = {}) {
+/** Панель диалога: каркас «шапка — тело — подвал».
+ * id (необязательно) ставится на панель: по нему сценарии находят диалог. */
+export function dialog(title, { onClose, id } = {}) {
   const backdrop = el("div", { class: "dialog-backdrop" });
   const box = el("div", { class: "dialog", role: "dialog", "aria-modal": "true" });
+  if (id) box.id = id;
   const header = el("div", { class: "dialog__header" }, [
     el("h2", { text: title }),
     el("button", { class: "btn btn--ghost", type: "button", text: "✕", onClick: onClose }),

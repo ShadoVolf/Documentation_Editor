@@ -95,6 +95,12 @@ class TestMarkdownStripping:
         result = normalize_change_text("См. [документацию](https://example.com/docs) программы")
         assert result.text == "См. документацию программы"
 
+    def test_image_keeps_caption(self):
+        """Картинка заменяется подписью — без восклицательного знака (этап 8)."""
+        result = normalize_change_text("См. ![Схема](images/schema.png) и [документацию](https://x.y)")
+        assert result.text == "См. Схема и документацию"
+        assert result.replaced == 0
+
     def test_image_marker_removed(self):
         result = normalize_change_text("Скриншот [[img:overview_new]] готов")
         assert result.text == "Скриншот готов"

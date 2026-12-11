@@ -83,10 +83,10 @@ jobs:
   e2e:
     # Шаг 7.2: сквозные сценарии в реальном браузере (Playwright).
     # Сервер приложения поднимается фикстурой tests/test_e2e_playwright.py.
-    # Задача информационная (continue-on-error): отладка селекторов на
-    # бегуне продолжается, сборку и тесты она не блокирует.
+    # Задание обязательное (этап 8): падение сценариев делает запуск
+    # неудачным. Сценарии находят элементы по id и обращаются к GitHub
+    # через стаб, поэтому не зависят от вёрстки, сети и лимитов API.
     runs-on: ubuntu-latest
-    continue-on-error: true
     services:
       mysql:
         image: mysql:8.0
@@ -109,7 +109,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Установка зависимостей
-        run: pip install -r requirements-lock.txt pytest-playwright
+        run: pip install -r requirements-lock.txt -r requirements-e2e.txt
       - name: Установка браузера Chromium
         run: playwright install --with-deps chromium
       - name: Сквозные сценарии в браузере

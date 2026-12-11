@@ -1,0 +1,5 @@
+# Зависимости сквозных сценариев в браузере (шаг 8.2).
+# Версия зафиксирована: браузер ставится командой того же выпуска,
+# `playwright install --with-deps chromium`. Плагин pytest-playwright
+# не нужен: фикстуры браузера и страницы — в tests/test_e2e_playwright.py.
+playwright==1.57.0

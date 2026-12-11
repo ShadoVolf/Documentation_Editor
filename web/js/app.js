@@ -55,14 +55,19 @@ const elements = {
 // ----------------------------------------------------------------------
 // Адрес страницы: программа, вид документации и открытая статья
 // ----------------------------------------------------------------------
+/** Число из адреса; пустое или нечисловое значение (например program=abc) — null. */
+function parseId(value) {
+  if (value === null || value.trim() === "") return null;
+  const number = Number.parseInt(value, 10);
+  return Number.isFinite(number) ? number : null;
+}
+
 function readLocation() {
   const params = new URLSearchParams(location.hash.slice(1));
-  const program = params.get("program");
   const kind = params.get("kind");
-  const doc = params.get("doc");
-  state.programId = program === null ? null : Number.parseInt(program, 10);
+  state.programId = parseId(params.get("program"));
   state.kind = kind === "tech" ? "tech" : "user";
-  return doc ? Number.parseInt(doc, 10) : null;
+  return parseId(params.get("doc"));
 }
 
 function writeLocation() {
@@ -177,72 +182,103 @@ function showStatusError(message) {
 // ----------------------------------------------------------------------
 // Выбор программы (список с поиском)
 // ----------------------------------------------------------------------
+// Слушатели выбора программы привязываются один раз: список перерисовывается
+// при каждой загрузке программ, а привязка внутри перерисовки (после щелчка
+// по «Обновить») добавляла кнопке вторую пару слушателей, и список,
+// открывшись, тут же закрывался.
 function renderProgramPicker() {
-  const allOption = { ID: null, Name: "Все программы", DocCount: null };
-  const options = [allOption, ...state.programs];
+  elements.programSearch.value = "";
   applyProgramFilter("");
+}
 
-  elements.programButton.addEventListener("click", () => {
-    const open = elements.programPicker.classList.toggle("open");
-    elements.programButton.setAttribute("aria-expanded", String(open));
-    if (open) {
-      elements.programSearch.value = "";
-      applyProgramFilter("");
-      elements.programSearch.focus();
-    }
-  });
-  elements.programSearch.addEventListener("input", () => {
-    applyProgramFilter(elements.programSearch.value);
-  });
-  document.addEventListener("click", (event) => {
-    if (!elements.programPicker.contains(event.target)) {
-      elements.programPicker.classList.remove("open");
-    }
-  });
-
-  function applyProgramFilter(filter) {
-    const needle = (filter || "").trim().toLowerCase();
-    elements.programOptions.replaceChildren();
-    for (const option of options) {
-      if (needle && !option.Name.toLowerCase().includes(needle)) continue;
-      const row = el("div", {
-        class: "program-picker__option" + (option.ID === state.programId ? " selected" : ""),
-        role: "option", tabindex: "0",
-        onClick: () => selectProgram(option.ID),
-      }, [
-        el("span", { text: option.Name }),
-        option.DocCount === null ? "" : el("span", { class: "count", text: `${option.DocCount} статей` }),
-      ]);
-      elements.programOptions.appendChild(row);
-    }
-    updateProgramName();
+function applyProgramFilter(filter) {
+  const needle = (filter || "").trim().toLowerCase();
+  const options = [{ ID: null, Name: "Все программы", DocCount: null }, ...state.programs];
+  elements.programOptions.replaceChildren();
+  for (const option of options) {
+    if (needle && !option.Name.toLowerCase().includes(needle)) continue;
+    const row = el("div", {
+      class: "program-picker__option" + (option.ID === state.programId ? " selected" : ""),
+      role: "option", tabindex: "0",
+      onClick: () => selectProgram(option.ID),
+    }, [
+      el("span", { text: option.Name }),
+      option.DocCount === null ? "" : el("span", {
+        class: "count",
+        text: `${option.DocCount} ${articlesLabel(option.DocCount)}`,
+      }),
+    ]);
+    elements.programOptions.appendChild(row);
   }
+  updateProgramName();
+}
 
-  function updateProgramName() {
-    if (state.programId === null) {
-      elements.programName.textContent = "Все программы";
-      return;
-    }
-    if (state.programId === 0) {
-      elements.programName.textContent = "Общие статьи";
-      return;
-    }
-    const found = state.programs.find((program) => program.ID === state.programId);
-    elements.programName.textContent = found ? found.Name : `Программа №${state.programId}`;
+/** Форма слова по числу: 1 статья, 2 статьи, 5 статей. */
+function articlesLabel(count) {
+  const mod10 = count % 10;
+  const mod100 = count % 100;
+  if (mod10 === 1 && mod100 !== 11) return "статья";
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return "статьи";
+  return "статей";
+}
+
+function updateProgramName() {
+  if (state.programId === null) {
+    elements.programName.textContent = "Все программы";
+    return;
   }
+  if (state.programId === 0) {
+    elements.programName.textContent = "Общие статьи";
+    return;
+  }
+  const found = state.programs.find((program) => program.ID === state.programId);
+  elements.programName.textContent = found ? found.Name : `Программа №${state.programId}`;
+}
 
-  function selectProgram(programId) {
-    state.programId = programId;
-    state.card = null;
+function selectProgram(programId) {
+  state.programId = programId;
+  state.card = null;
+  elements.programPicker.classList.remove("open");
+  elements.programButton.setAttribute("aria-expanded", "false");
+  updateProgramName();
+  writeLocation();
+  loadTree({ keepSelection: false }).then(() => {
+    if (state.card) renderArticle(elements.viewPane, state.card);
+    else renderEmpty(elements.viewPane);
+  });
+  refreshChangesBadge();
+}
+
+elements.programButton.addEventListener("click", () => {
+  const open = elements.programPicker.classList.toggle("open");
+  elements.programButton.setAttribute("aria-expanded", String(open));
+  if (open) {
+    elements.programSearch.value = "";
+    applyProgramFilter("");
+    elements.programSearch.focus();
+  }
+});
+elements.programSearch.addEventListener("input", () => {
+  applyProgramFilter(elements.programSearch.value);
+});
+document.addEventListener("click", (event) => {
+  if (!elements.programPicker.contains(event.target)) {
     elements.programPicker.classList.remove("open");
-    updateProgramName();
-    writeLocation();
-    loadTree({ keepSelection: false }).then(() => {
-      if (state.card) renderArticle(elements.viewPane, state.card);
-      else renderEmpty(elements.viewPane);
-    });
-    refreshChangesBadge();
+    elements.programButton.setAttribute("aria-expanded", "false");
   }
+});
+
+// ----------------------------------------------------------------------
+// Редактор статьи
+// ----------------------------------------------------------------------
+// Открыт один редактор: повторный вызов («Новая» при открытом редакторе)
+// наслаивал второй диалог на первый. Ссылка хранится на панель: если
+// редактор уже закрыт (удалён из документа), открывается новый.
+let editorBackdrop = null;
+
+function openEditorSingle(options) {
+  if (editorBackdrop && editorBackdrop.isConnected) return;
+  ({ backdrop: editorBackdrop } = openEditor(options));
 }
 
 // ----------------------------------------------------------------------
@@ -276,7 +312,7 @@ elements.refreshButton.addEventListener("click", () => {
 
 elements.editButton.addEventListener("click", () => {
   if (!state.card) return;
-  openEditor({
+  openEditorSingle({
     mode: "edit",
     card: state.card,
     onSaved: async (card) => {
@@ -298,7 +334,7 @@ elements.editButton.addEventListener("click", () => {
 });
 
 elements.newButton.addEventListener("click", () => {
-  openEditor({
+  openEditorSingle({
     mode: "new",
     programId: state.programId === null ? 0 : state.programId,
     kind: state.kind,
@@ -346,8 +382,11 @@ elements.sourcesButton.addEventListener("click", () => {
   openSourcesPanel({
     programId: state.programId,
     programName: programName(),
-    onDocsChanged: () => {
-      loadTree();
+    // Импорт и разрешение конфликта версий меняют статьи: дерево и
+    // открытая статья показывают новый текст без щелчка по «Обновить» (этап 8).
+    onDocsChanged: async () => {
+      await loadTree();
+      if (state.card) await openDoc(state.card.ID, { silent: true });
       refreshChangesBadge();
     },
     onDraftsChanged: (count) => {

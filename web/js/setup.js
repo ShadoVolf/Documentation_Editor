@@ -55,7 +55,7 @@ export function openSetupWizard({ mandatory = false } = {}) {
   });
 
   const backdrop = el("div", { class: "dialog-backdrop setup-backdrop" });
-  const box = el("div", { class: "dialog setup-dialog", role: "dialog", "aria-modal": "true" });
+  const box = el("div", { class: "dialog setup-dialog", role: "dialog", "aria-modal": "true", id: "setup-dialog" });
   const headerChildren = [el("h2", { text: "Подключение к базе данных" })];
   if (!mandatory) {
     headerChildren.push(el("button", {

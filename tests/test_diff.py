@@ -47,6 +47,18 @@ class TestSplitBlocks:
         blocks = split_blocks("абзац с [[img:screen1]] внутри")
         assert [b.kind for b in blocks] == [PARAGRAPH]
 
+    def test_markdown_image_line(self):
+        """Строка из одной Markdown-картинки — блок-изображение (этап 8)."""
+        blocks = split_blocks("текст\n\n![Главное окно](../images/screen.png)\n\nещё текст")
+        assert (IMAGE, "![Главное окно](../images/screen.png)") in [
+            (b.kind, b.text) for b in blocks
+        ]
+        assert [b.kind for b in blocks].count(PARAGRAPH) == 2
+
+    def test_markdown_image_inside_paragraph_stays(self):
+        blocks = split_blocks("абзац с ![схема](images/schema.png) внутри")
+        assert [b.kind for b in blocks] == [PARAGRAPH]
+
     def test_empty_and_none(self):
         assert split_blocks("") == []
         assert split_blocks(None) == []

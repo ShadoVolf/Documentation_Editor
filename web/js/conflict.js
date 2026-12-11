@@ -66,7 +66,7 @@ export function openConflictDialog(conflict, { myText, onSaveMine, onBack }) {
 
 function dialogFrame() {
   const backdrop = el("div", { class: "dialog-backdrop" });
-  const box = el("div", { class: "dialog", role: "dialog", "aria-modal": "true" });
+  const box = el("div", { class: "dialog", role: "dialog", "aria-modal": "true", id: "conflict-dialog" });
   const header = el("div", { class: "dialog__header" }, [
     el("h2", { text: "Статья была изменена другим пользователем" }),
   ]);

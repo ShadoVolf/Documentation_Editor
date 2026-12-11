@@ -49,7 +49,7 @@ export function openChangesPanel({ programId, programName, onDraftsChanged }) {
 
   const { backdrop, body, footer } = dialog(
     `Изменения программы — ${programName || `№${programId}`}`,
-    { onClose: () => backdrop.remove() },
+    { onClose: () => backdrop.remove(), id: "changes-panel" },
   );
   body.append(
     draftWrap,
@@ -159,8 +159,13 @@ export function openChangesPanel({ programId, programName, onDraftsChanged }) {
 }
 
 /** Открыть диалог «Предлагаемые изменения».
- * onDone() вызывается после каждого действия (обновить панель и счётчик). */
+ * onDone(count) вызывается после каждого действия: count — сколько записей
+ * ещё ожидают подтверждения (по нему обновляется счётчик). */
 export function openDraftsDialog({ programId, onDone }) {
+  // Один экземпляр: диалог уже открыт (например, сам открылся после
+  // импорта) — второй такой же не наслаивается.
+  if (document.getElementById("drafts-dialog")) return;
+
   const listWrap = el("div", {});
   const message = el("p", { class: "field-error", role: "alert" });
   const approveButton = el("button", {
@@ -173,7 +178,7 @@ export function openDraftsDialog({ programId, onDone }) {
   });
 
   const { backdrop, body, footer } = dialog("Предлагаемые изменения", {
-    onClose: () => backdrop.remove(),
+    onClose: () => backdrop.remove(), id: "drafts-dialog",
   });
   body.append(
     el("p", {
@@ -276,7 +281,9 @@ export function openDraftsDialog({ programId, onDone }) {
     }
     message.textContent = errors.join("; ");
     await load();
-    if (onDone) onDone();
+    // Число ожидающих записей — после перезагрузки списка: без него
+    // счётчик на кнопке панели инструментов показывал «undefined».
+    if (onDone) onDone(rows.length);
     if (!rows.length && !errors.length) backdrop.remove();  // всё решено — закрыть
   }
 }

@@ -16,7 +16,7 @@ export function openHistory({ card, onRestored }) {
   const fromSelect = el("select");
   const toSelect = el("select");
   const revisionViewer = el("div", { class: "history-viewer", "aria-readonly": "true" });
-  const diffArea = el("div", {});
+  const diffArea = el("div", { id: "history-diff" });
   const message = el("p", { class: "field-error", role: "alert" });
 
   const restoreButton = el("button", {
@@ -31,7 +31,7 @@ export function openHistory({ card, onRestored }) {
 
   const tableWrap = el("div", {});
   const { backdrop, body, footer } = dialog(`История статьи — ${card.Title || card.Slug}`, {
-    onClose: () => backdrop.remove(),
+    onClose: () => backdrop.remove(), id: "history-dialog",
   });
   body.append(
     tableWrap,
@@ -142,8 +142,12 @@ export function openHistory({ card, onRestored }) {
   async function restoreSelected() {
     if (!selectedRevId) return;
     const rev = revisions.find((item) => item.ID === selectedRevId);
+    // Список — от новой ревизии к старой: следующая на единицу больше первой.
+    const nextRevNo = revisions.length ? revisions[0].RevNo + 1 : null;
     const yes = await confirmBox(
-      `Восстановить версию №${rev ? rev.RevNo : "?"}? Текущий текст станет новой ревизией, старые ревизии не изменятся.`,
+      `Восстановить версию №${rev ? rev.RevNo : "?"}? Текст выбранной версии станет текущим `
+      + `текстом статьи${nextRevNo ? ` и сохранится как новая ревизия №${nextRevNo}` : ""}. `
+      + "Старые ревизии не изменятся.",
       { title: "Восстановление версии", yes: "Восстановить" },
     );
     if (!yes) return;

@@ -45,12 +45,19 @@ export function openSourcesPanel({ programId, programName, onDocsChanged, onDraf
   const formWrap = el("div", {});
   const conflictsButton = el("button", {
     class: "btn", type: "button", text: "Конфликты версий…",
-    onClick: () => openConflictsPanel({ programId, programName, onResolved: reload }),
+    onClick: () => openConflictsPanel({
+      programId, programName,
+      onResolved: () => {
+        reload();
+        if (onDocsChanged) onDocsChanged();
+      },
+      onDraftsChanged,
+    }),
   });
 
   const { backdrop, body, footer } = dialog(
     `GitHub — ${programName || `Программа №${programId}`}`,
-    { onClose: () => backdrop.remove() },
+    { onClose: () => backdrop.remove(), id: "sources-panel" },
   );
   body.append(
     el("h4", { text: "Источники технической документации:" }),
@@ -212,7 +219,7 @@ function openPreview({ source, programId, onDocsChanged, onDraftsChanged, onChan
 
   const { backdrop, body, footer } = dialog(
     `Импорт из GitHub — ${source.RepoFull}`,
-    { onClose: () => backdrop.remove() },
+    { onClose: () => backdrop.remove(), id: "import-preview" },
   );
   body.append(
     el("p", {
@@ -323,17 +330,26 @@ function openJobDialog(jobId, { programId, onFinished, onDraftsChanged }) {
   const message = el("p", { class: "field-error", role: "alert" });
   const progressLine = el("p", { class: "source-progress", text: "Импорт запущен…" });
   const resultWrap = el("div", {});
+  // Единый на весь импорт диалог предложенных записей (шаг 5.6): после
+  // завершения импорта он открывается сам, а кнопка ниже открывает его
+  // снова, если пользователь закрыл диалог, не решив все записи.
+  const draftsOptions = {
+    programId,
+    onDone: (count) => {
+      draftsButton.textContent = count > 0 ? `Предлагаемые записи (${count})…` : "Предлагаемые записи…";
+      draftsButton.hidden = count === 0;
+      if (onDraftsChanged) onDraftsChanged(count);
+    },
+  };
   const draftsButton = el("button", {
     class: "btn btn--primary", type: "button", text: "Предлагаемые записи…",
-    onClick: () => openDraftsDialog({
-      programId,
-      onDone: (count) => { if (onDraftsChanged) onDraftsChanged(count); },
-    }),
+    onClick: () => openDraftsDialog(draftsOptions),
     hidden: true,
   });
 
   const { backdrop, body, footer } = dialog("Импорт из GitHub", {
     onClose: () => { clearInterval(timer); backdrop.remove(); },
+    id: "import-dialog",
   });
   body.append(progressLine, resultWrap, message);
   footer.append(draftsButton, el("button", {
@@ -364,6 +380,7 @@ function openJobDialog(jobId, { programId, onFinished, onDraftsChanged }) {
     if (job.DraftsProposed > 0) {
       draftsButton.hidden = false;
       draftsButton.textContent = `Предлагаемые записи (${job.DraftsProposed})…`;
+      openDraftsDialog(draftsOptions);
     }
     if (onFinished) onFinished();
   }
@@ -387,14 +404,16 @@ function openJobDialog(jobId, { programId, onFinished, onDraftsChanged }) {
 // ----------------------------------------------------------------------
 // Конфликты версий (шаг 5.5)
 // ----------------------------------------------------------------------
-/** Экран конфликтов: локальная версия против версии из GitHub. */
-export function openConflictsPanel({ programId, programName, onResolved }) {
+/** Экран конфликтов: локальная версия против версии из GitHub.
+ * onResolved() — после разрешения конфликта (обновить дерево и список источников);
+ * onDraftsChanged(count) — обновить счётчик записей, ожидающих подтверждения. */
+export function openConflictsPanel({ programId, programName, onResolved, onDraftsChanged }) {
   const message = el("p", { class: "field-error", role: "alert" });
   const listWrap = el("div", {});
 
   const { backdrop, body, footer } = dialog(
     `Конфликты версий — ${programName || `Программа №${programId}`}`,
-    { onClose: () => backdrop.remove() },
+    { onClose: () => backdrop.remove(), id: "conflicts-panel" },
   );
   body.append(
     el("p", {
@@ -465,9 +484,18 @@ export function openConflictsPanel({ programId, programName, onResolved }) {
   async function resolve(conflict, action) {
     message.textContent = "";
     try {
+      const { drafts: before } = await api.changeDrafts(programId);
       await api.resolveConflict(conflict.DocID, action);
       await load();
       if (onResolved) onResolved();
+      // «Взять из GitHub» обновляет статью и предлагает записи об
+      // обновлениях: единый диалог открывается, как после импорта (шаг 5.6).
+      if (action === "take_github") {
+        const { drafts } = await api.changeDrafts(programId);
+        if (drafts.length > before.length) {
+          openDraftsDialog({ programId, onDone: onDraftsChanged });
+        }
+      }
     } catch (error) {
       message.textContent = error.message;
     }

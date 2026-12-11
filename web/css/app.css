@@ -165,8 +165,12 @@ html, body {
   gap: 8px;
   align-items: center;
 }
+/* Поле поиска сжимается вместе с блоком (min-width: 0): без этого при
+   ширине окна 1280–1366 px кнопка «Обновить» вылезала из блока и оказывалась
+   под кнопкой «Редактировать» (этап 8). */
 .toolbar__search input {
-  flex: 1;
+  flex: 1 1 0;
+  min-width: 0;
   padding: 5px 10px;
   background: var(--bg-input);
   border: 1px solid var(--border);

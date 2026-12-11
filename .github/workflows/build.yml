@@ -31,7 +31,7 @@ jobs:
       - name: Сборка exe по спецификации (шаг 6.1)
         run: pyinstaller build/DocumentationEditor.spec --noconfirm
 
-      - name: Пробный запуск exe: ответ /api/health и остановка по Enter
+      - name: "Пробный запуск exe: ответ /api/health и остановка по Enter"
         shell: pwsh
         run: |
           $exe = "dist\DocumentationEditor.exe"

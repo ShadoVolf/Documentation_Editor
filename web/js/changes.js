@@ -19,6 +19,7 @@ const ORIGIN_TITLES = {
   changelog: "из блока изменений",
   diff: "по сравнению версий",
   manual: "добавлена вручную",
+  release: "Релиз GitHub",
 };
 
 function formatDate(value) {

@@ -101,6 +101,7 @@ class _GitHubStub:
     def __init__(self) -> None:
         self.files: dict[str, bytes] = {}
         self.requests: list[tuple[str, str | None]] = []
+        self.releases: list[dict] = []
         self.base_url = ""
 
     def sha(self, path: str) -> str:
@@ -145,6 +146,8 @@ class _StubHandler(BaseHTTPRequestHandler):
         stub.requests.append((path, self.headers.get("Authorization")))
         match = re.fullmatch(r"/repos/([^/]+)/([^/]+)/(git/trees|contents|commits)/(.+)", path)
         if not match or match.group(1, 2) != (OWNER, REPO):
+            if path == f"/repos/{OWNER}/{REPO}/releases":
+                return self._send_json(200, stub.releases)
             return self._send_json(404, {"message": "Not Found"})
         kind, rest = match.group(3), match.group(4)
         if kind == "git/trees":
@@ -1660,3 +1663,47 @@ class TestPublishGitHub:
         done = page.locator(".dialog", has_text="Публикация выполнена")
         expect(done).to_contain_text(f"{OWNER}/{REPO}")
         assert "[[img:скрин]]" not in github_stub.files["docs/e2e/publish.md"].decode("utf-8")
+
+    def test_11_releases_to_history(self, page, prepared_schema, server_url, github_stub):
+        """Сценарий 11: описания релизов GitHub — в историю обновлений."""
+        program_id = seed_programs(prepared_schema, [PROGRAM])[0]
+        github_stub.releases = [{
+            "tag_name": "v2.1.0", "name": "Второй релиз",
+            "published_at": "2026-11-30T12:00:00Z",
+            "body": "## Изменения\n\n### Ускорение\n\n- Пересчёт быстрее в 2 раза\n",
+        }]
+        _api(server_url, "POST", f"/api/programs/{program_id}/sources", {
+            "Owner": OWNER, "Repo": REPO, "Branch": "main",
+            "Path": "docs", "Include": "*.md",
+        })
+
+        _load_app(page, server_url)
+        _open_program(page, PROGRAM["name"])
+        page.locator("#sources-button").click()
+        panel = page.locator("#sources-panel")
+        panel.locator("#sources-releases").click()
+        releases = page.locator("#releases-dialog")
+        expect(releases).to_be_visible()
+        expect(releases).to_contain_text("v2.1.0 — Второй релиз")
+        expect(releases).to_contain_text(
+            "Версия v2.1.0: Ускорение: Пересчёт быстрее в 2 раза")
+
+        releases.locator("#releases-propose").click()
+        done = page.locator(".dialog", has_text="Предложено записей: 1")
+        expect(done).to_contain_text("Предложено записей: 1")
+        done.get_by_role("button", name="Закрыть", exact=True).click()
+
+        # записи в очереди: дата релиза, источник «Релиз GitHub»
+        drafts = _api(
+            server_url, "GET",
+            f"/api/programs/{program_id}/change-drafts")["drafts"]
+        assert len(drafts) == 1
+        assert drafts[0]["Origin"] == "release"
+        assert drafts[0]["Date"].startswith("2026-11-30")
+        approved = _api(server_url, "POST",
+                        f"/api/change-drafts/{drafts[0]['ID']}/approve")
+        assert approved["ChangeID"]
+        changes = _api(
+            server_url, "GET", f"/api/programs/{program_id}/changes")["changes"]
+        assert changes[0]["Text"] == "Версия v2.1.0: Ускорение: Пересчёт быстрее в 2 раза"
+        assert changes[0]["Date"].startswith("2026-11-30")

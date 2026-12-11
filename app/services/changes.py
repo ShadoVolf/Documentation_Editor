@@ -72,6 +72,7 @@ _LIST_RE = re.compile(r"^([-*+]|\d+[.)])\s+(.+?)\s*$")
 ORIGIN_CHANGELOG = "changelog"
 ORIGIN_DIFF = "diff"
 ORIGIN_MANUAL = "manual"
+ORIGIN_RELEASE = "release"   # описание релиза GitHub (шаг 9.4)
 
 # Статусы записи.
 STATUS_PENDING = "pending"
@@ -692,6 +693,20 @@ def queue_changes_for_doc(doc_id: int, prev_rev: dict | None, new_rev: dict) -> 
     return created
 
 
+def propose_record(program_id: int, record: ChangeRecord, user: str | None,
+                   entry_date=None) -> int:
+    """Поставить запись в очередь подтверждения (pending).
+
+    Так попадают в очередь записи по сравнению ревизий и описания
+    релизов GitHub (шаг 9.4): в историю они записываются только после
+    подтверждения.
+    """
+    return _write_record(
+        program_id, None, None, record, STATUS_PENDING, user,
+        entry_date=entry_date,
+    )
+
+
 def _write_record(
     program_id: int,
     doc_id: int,
@@ -699,12 +714,16 @@ def _write_record(
     record: ChangeRecord,
     status: str,
     user: str | None,
+    entry_date=None,
 ) -> int:
     """Сохранить запись в `doc_change_entry`; для approved — и в историю.
 
     Запись двух шагов по разделу 7.7: сначала строка истории, затем
     связанная строка очереди. Сбой между шагами устраняется повторной
     попыткой утверждения (`approve_entry`).
+
+    `entry_date` — дата записи (например, дата релиза GitHub, шаг 9.4);
+    используется при утверждении, если у записи нет блока изменений.
     """
     change_id = None
     if status == STATUS_APPROVED:
@@ -714,11 +733,13 @@ def _write_record(
     result = execute(
         "INSERT INTO `doc_change_entry` "
         "(`ProgramID`, `DocID`, `RevID`, `Text`, `TextHash`, `Origin`, `Status`, "
-        "`ChangeID`, `Replaced`, `CreatedBy`) "
-        "VALUES (:pid, :doc, :rev, :text, :hash, :origin, :status, :cid, :replaced, :by)",
+        "`ChangeID`, `Replaced`, `CreatedBy`, `EntryDate`) "
+        "VALUES (:pid, :doc, :rev, :text, :hash, :origin, :status, :cid, "
+        ":replaced, :by, :edate)",
         pid=program_id, doc=doc_id, rev=rev_id, text=record.text,
         hash=text_hash(program_id, record.text), origin=record.origin,
         status=status, cid=change_id, replaced=record.replaced, by=user,
+        edate=entry_date,
     )
     return result.lastrowid or 0
 
@@ -732,7 +753,7 @@ def list_drafts(program_id: int) -> list[dict]:
     """
     rows = fetchall(
         "SELECT e.`ID`, e.`ProgramID`, e.`DocID`, e.`RevID`, e.`Text`, "
-        "e.`Origin`, e.`Replaced`, e.`CreatedAt`, e.`CreatedBy`, "
+        "e.`Origin`, e.`Replaced`, e.`EntryDate`, e.`CreatedAt`, e.`CreatedBy`, "
         "d.`Title` AS `DocTitle` "
         "FROM `doc_change_entry` e "
         "LEFT JOIN `documentation` d ON d.`ID` = e.`DocID` "
@@ -753,6 +774,8 @@ def list_drafts(program_id: int) -> list[dict]:
                 found = date_for_changelog_item(revision["Content"], row["Text"])
                 if found is not None:
                     draft["Date"] = found.isoformat()
+        elif row["Origin"] == ORIGIN_RELEASE and row.get("EntryDate"):
+            draft["Date"] = row["EntryDate"].isoformat()
         drafts.append(draft)
     return drafts
 
@@ -762,7 +785,8 @@ def get_entry(entry_id: int) -> dict | None:
     return fetchone(
         "SELECT `ID`, `ProgramID`, `DocID`, `RevID`, `Text`, `TextHash`, `Origin`, "
         "`Status`, `ChangeID`, `Replaced`, `CreatedAt`, `CreatedBy`, "
-        "`DecidedAt`, `DecidedBy` FROM `doc_change_entry` WHERE `ID` = :id",
+        "`DecidedAt`, `DecidedBy`, `EntryDate` FROM `doc_change_entry` "
+        "WHERE `ID` = :id",
         id=entry_id,
     )
 
@@ -821,6 +845,8 @@ def approve_entry(entry_id: int, user: str) -> dict:
         )
         if revision is not None:
             entry_date = date_for_changelog_item(revision["Content"], entry["Text"])
+    elif entry["Origin"] == ORIGIN_RELEASE and entry.get("EntryDate"):
+        entry_date = entry["EntryDate"]   # дата публикации релиза (9.4)
     change_id = _find_history_row(entry["ProgramID"], entry["Text"])
     if change_id is None:
         change_id = _insert_history_row(entry["ProgramID"], entry["Text"], entry_date)

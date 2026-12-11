@@ -171,6 +171,51 @@ def upgrade_documentation_table(conn) -> list[str]:
     return actions
 
 
+def upgrade_doc_change_entry(conn) -> list[str]:
+    """Обновить `doc_change_entry` до текущей схемы (шаг 9.4).
+
+    Добавляет столбец `EntryDate` (дата записи — дата релиза GitHub) и
+    значение `release` перечисления `Origin` для таблиц, созданных до
+    шага 9.4. Уже обновлённая таблица не меняется. Без права ALTER —
+    понятная инструкция администратору базы.
+    """
+    columns = conn.execute(
+        text(
+            "SELECT COLUMN_NAME, COLUMN_TYPE FROM information_schema.columns "
+            "WHERE table_schema = DATABASE() AND table_name = 'doc_change_entry'"
+        )
+    ).mappings().all()
+    if not columns:
+        return []  # таблицы ещё нет — её создаст create_new_tables
+    present = {row["COLUMN_NAME"]: (row["COLUMN_TYPE"] or "") for row in columns}
+    statements = []
+    if "EntryDate" not in present:
+        statements.append(
+            "ALTER TABLE `doc_change_entry` "
+            "ADD COLUMN `EntryDate` DATETIME NULL AFTER `Replaced`")
+    if "release" not in present.get("Origin", ""):
+        statements.append(
+            "ALTER TABLE `doc_change_entry` MODIFY `Origin` "
+            "ENUM('changelog','diff','manual','release') NOT NULL DEFAULT 'diff'")
+    if not statements:
+        return []
+    for statement in statements:
+        try:
+            conn.execute(text(statement))
+        except SQLAlchemyError as exc:
+            code, _ = app_db._extract_code(getattr(exc, "orig", None) or exc)
+            if code == 1142:
+                raise InitError(
+                    "У пользователя базы нет права ALTER для обновления таблицы "
+                    "doc_change_entry (шаг 9.4: столбец EntryDate и Origin = "
+                    "release). Попросите администратора базы выполнить:\n"
+                    + ";\n".join(statements)
+                ) from exc
+            raise
+    conn.commit()
+    return ["doc_change_entry: " + "; ".join(statements)]
+
+
 def create_new_tables(conn) -> list[str]:
     """Создать недостающие таблицы приложения.
 
@@ -221,6 +266,7 @@ def run_init(cfg: Config) -> tuple[list[str], list[str]]:
             check_existing_tables(conn)
             actions = upgrade_documentation_table(conn)
             created = create_new_tables(conn)
+            actions += upgrade_doc_change_entry(conn)
     except InitError:
         raise
     except (app_db.DatabaseError, SQLAlchemyError) as exc:

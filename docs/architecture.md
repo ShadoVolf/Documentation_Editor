@@ -52,6 +52,7 @@
 | `app/services/jobs.py` | фоновые задания: импорт выполняется в отдельном потоке, ход — по `GET /api/jobs/{id}` | 5.4 (готово) |
 | `app/services/markdown.py`, `app/services/export/` | разбор Markdown без зависимостей и упаковщики DOCX (OOXML вручную), PDF (CIDFontType2/Identity-H, встроенные DejaVu с ToUnicode, PNG/BMP/JPEG) и статического сайта (ZIP с поиском); `app/api/export.py` | 9.2 (готово) |
 | `app/services/publish.py`, `app/api/publish.py` | публикация статей в GitHub через API содержимого (PUT с sha), изображения в подпапке images, защита от перезаписи (409 с текстами) | 9.3 (готово) |
+| `app/services/releases.py`, `app/api/releases.py` | описания релизов GitHub как записи истории обновлений: разбор, Origin = release, дата EntryDate, подтверждение как у остальных записей | 9.4 (готово) |
 | `app/api/sources.py` | источники программы, просмотр, запуск импорта, задания, конфликты | 5.1–5.5 (готово) |
 | `app/services/auth.py`, `app/api/auth.py` | вход по паролю (шаг 9.1): хеш scrypt, сеансы по хешу токена, роли, ограничение неудачных входов; `/api/auth/*`, `/api/users` | 9.1 (код готов, этап в работе) |
 

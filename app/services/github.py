@@ -273,6 +273,25 @@ class GitHubClient:
         )
         return response.content
 
+    def list_releases(self, owner: str, repo: str) -> list[dict]:
+        """Релизы репозитория (шаг 9.4): тег, название, дата, описание."""
+        owner, repo = _clean_segment(owner), _clean_segment(repo)
+        response = self._request(
+            "GET", f"/repos/{owner}/{repo}/releases", params={"per_page": 100}
+        )
+        releases = []
+        for item in response.json():
+            tag = str(item.get("tag_name") or "").strip()
+            if not tag:
+                continue
+            releases.append({
+                "tag": tag,
+                "name": str(item.get("name") or "").strip(),
+                "published_at": item.get("published_at"),
+                "body": str(item.get("body") or ""),
+            })
+        return releases
+
     def get_branch_commit(self, owner: str, repo: str, branch: str) -> str:
         """SHA последнего коммита ветки (контрольная сумма источника, 5.5)."""
         owner, repo = _clean_segment(owner), _clean_segment(repo)

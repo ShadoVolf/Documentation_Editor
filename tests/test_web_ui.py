@@ -21,8 +21,8 @@ pytestmark = pytest.mark.no_db
 JS_MODULES = (
     "api.js", "app.js", "changes.js", "conflict.js", "dom.js", "editor.js",
     "export.js", "history.js", "images-block.js", "login.js", "markup.js",
-    "publish.js", "settings.js", "setup.js", "sources.js", "tree.js",
-    "users.js", "viewer.js",
+    "publish.js", "releases.js", "settings.js", "setup.js", "sources.js",
+    "tree.js", "users.js", "viewer.js",
 )
 
 
@@ -796,3 +796,32 @@ class TestPublishUi:
         block = app_js.split('elements.publishButton.addEventListener("click"')[1].split("\n});")[0]
         assert "openPublish({ card: state.card })" in block
         assert "showStatusError(error.message)" in block
+
+
+class TestReleasesUi:
+    """Диалог «Релизы GitHub…» (шаг 9.4)."""
+
+    def test_releases_module_rules(self):
+        releases_js = read_js("releases.js")
+        for fragment in [
+            "export async function openReleases",
+            'id: "releases-dialog"', 'id: "releases-propose"',
+            "programReleases(", "proposeReleases(", "уже предложено",
+            "Предложить выбранные",
+        ]:
+            assert fragment in releases_js, fragment
+
+    def test_sources_panel_has_releases_button(self):
+        sources_js = read_js("sources.js")
+        assert 'text: "Релизы GitHub…"' in sources_js
+        assert 'id: "sources-releases"' in sources_js
+        assert "openReleases({" in sources_js
+
+    def test_release_origin_title(self):
+        changes_js = read_js("changes.js")
+        assert 'release: "Релиз GitHub"' in changes_js
+
+    def test_api_client_releases_endpoints(self):
+        api_js = read_js("api.js")
+        assert "programReleases: (programId) =>" in api_js
+        assert "proposeReleases: (programId, entries) =>" in api_js

@@ -166,4 +166,10 @@ export const api = {
   publishInfo: (docId) => request("GET", `/api/docs/${docId}/publish-info`),
   publishDoc: (docId, payload) =>
     request("POST", `/api/docs/${docId}/publish`, { body: payload }),
+
+  // Релизы GitHub (шаг 9.4).
+  programReleases: (programId) =>
+    request("GET", `/api/programs/${programId}/releases`),
+  proposeReleases: (programId, entries) =>
+    request("POST", `/api/programs/${programId}/releases`, { body: { Entries: entries } }),
 };

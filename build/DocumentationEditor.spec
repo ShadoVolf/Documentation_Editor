@@ -41,6 +41,7 @@ hiddenimports = (
         "app.db",
         "app.server",
         "app.api.settings",
+        "app.api.setup",       # мастер первого запуска (шаг 6.2)
     ]
 )
 

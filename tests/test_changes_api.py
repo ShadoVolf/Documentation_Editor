@@ -56,7 +56,7 @@ def client(prepared_schema):
 @pytest.fixture
 def program_id(prepared_schema) -> int:
     return seed_programs(
-        prepared_schema, [{"Name": "Спецификации", "File": None, "Note": None}]
+        prepared_schema, [{"name": "Спецификации", "file": None, "note": None}]
     )[0]
 
 
@@ -453,7 +453,7 @@ class TestBatchApprove:
     def test_batch_approve_other_program_fails(self, client, prepared_schema, program_id):
         """Запись другой программы не утверждается через эту программу."""
         other = seed_programs(
-            prepared_schema, [{"Name": "Другая", "File": None, "Note": None}]
+            prepared_schema, [{"name": "Другая", "file": None, "note": None}]
         )[0]
         self.make_drafts(client, program_id)
         foreign = draft_by_text(client, program_id, "пункт один")["ID"]

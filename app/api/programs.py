@@ -76,6 +76,25 @@ def list_programs():
     return fetchall(_LIST_SQL)
 
 
+@router.get("/by-file/{file}")
+def get_program_by_file(file: str):
+    """Программа по имени файла (programs_type.File) — шаг 10.2.
+
+    Так окно Documentation в DashBoard узнаёт свою программу и показывает
+    только её документацию.
+    """
+    row = fetchone(
+        f"SELECT p.`ID` AS ID, {_DISPLAY_NAME} AS Name, p.`File` AS File, "
+        "p.`Note` AS Note FROM `programs_type` p "
+        "WHERE TRIM(p.`File`) = :file ORDER BY p.`ID` LIMIT 1",
+        file=file.strip(),
+    )
+    if row is None:
+        return JSONResponse(
+            status_code=404, content={"detail": "Программа с таким именем файла не найдена."})
+    return row
+
+
 @router.get("/{program_id}")
 def get_program(program_id: int):
     """Карточка программы: те же поля плюс доступная только для чтения History."""

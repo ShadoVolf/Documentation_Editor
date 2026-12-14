@@ -877,3 +877,38 @@ button.btn--danger { border-color: var(--danger); color: var(--danger); }
 .users-table .btn { margin-right: 4px; white-space: nowrap; }
 .users-form { margin-top: 8px; }
 .users-form__buttons { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+
+/* Диалог «Поиск…» (шаг 10.1): результаты с фрагментами. */
+.search-box {
+  width: 100%;
+  font-size: 1rem;
+  padding: 8px 10px;
+  margin: 6px 0 12px;
+  color: inherit;
+  background: var(--bg-input);
+  border: 1px solid #4a4e55;
+  border-radius: 4px;
+}
+.search-results {
+  max-height: 55vh;
+  overflow-y: auto;
+}
+.search-result {
+  border-bottom: 1px solid var(--bg-raised);
+  padding: 8px 0;
+}
+.search-result__title {
+  padding: 0;
+  border: none;
+  font-weight: 600;
+}
+.search-result__snippet {
+  color: var(--color-hint);
+  font-size: .9rem;
+  margin: 4px 0 0;
+}
+.search-result mark {
+  background: #6b5a1f;
+  color: inherit;
+  padding: 0 1px;
+}

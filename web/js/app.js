@@ -13,6 +13,7 @@ import { openEditor } from "./editor.js";
 import { openHistory } from "./history.js";
 import { openExport } from "./export.js";
 import { openPublish } from "./publish.js";
+import { openSearch } from "./search.js";
 import { openSettings } from "./settings.js";
 import { openSetupWizard } from "./setup.js";
 import { openSourcesPanel } from "./sources.js";
@@ -313,6 +314,30 @@ elements.searchInput.addEventListener("input", () => {
     state.query = elements.searchInput.value.trim();
     loadTree({ keepSelection: false });
   }, 300);
+});
+
+// Полнотекстовый поиск (шаг 10.1): Enter в поле поиска открывает
+// диалог с результатами по заголовкам, разделам и тексту статей.
+elements.searchInput.addEventListener("keydown", async (event) => {
+  if (event.key !== "Enter") return;
+  const query = elements.searchInput.value.trim();
+  if (!query) return;
+  try {
+    await openSearch(query, {
+      programId: state.programId,
+      onOpen: async (result) => {
+        // переход к найденной статье: дерево перерисовывается под её
+        // программу и вид, статья открывается в области просмотра
+        if (result.ProgramID > 0) state.programId = result.ProgramID;
+        state.kind = result.Kind;
+        renderProgramPicker();
+        await loadTree({ keepSelection: false });
+        await openDoc(result.ID);
+      },
+    });
+  } catch (error) {
+    showStatusError(error.message);
+  }
 });
 
 elements.refreshButton.addEventListener("click", () => {

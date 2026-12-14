@@ -1707,3 +1707,83 @@ class TestPublishGitHub:
             server_url, "GET", f"/api/programs/{program_id}/changes")["changes"]
         assert changes[0]["Text"] == "Версия v2.1.0: Ускорение: Пересчёт быстрее в 2 раза"
         assert changes[0]["Date"].startswith("2026-11-30")
+
+
+# ----------------------------------------------------------------------
+# Полнотекстовый поиск
+# ----------------------------------------------------------------------
+@pytest.mark.e2e
+class TestSearchDocs:
+    """Сценарий 12 раздела 10.3 плана (шаг 10.5): поиск по тексту статьи
+    и переход к найденной."""
+
+    def test_12_full_text_search(self, page, prepared_schema, server_url):
+        program_id, other_id = seed_programs(prepared_schema, [PROGRAM, OTHER_PROGRAM])
+        _create_doc(server_url, program_id, "e2e/search", "Сервер приложения",
+                    "# Назначение\n\nСервер хранит документацию и отдаёт её интерфейсу.")
+        _create_doc(server_url, other_id, "e2e/other", "Другая статья",
+                    "Про сервер здесь ничего нет, только заметки.")
+        _create_doc(server_url, program_id, "e2e/tech", "Сборка сервера",
+                    "Инструкция по сборке сервера из исходников.", kind="tech")
+        _load_app(page, server_url)
+
+        # Enter в поле поиска открывает диалог полнотекстового поиска
+        page.locator("#search-input").fill("сервер документация")
+        page.locator("#search-input").press("Enter")
+        dialog = page.locator("#search-dialog")
+        expect(dialog).to_be_visible()
+        results = dialog.locator(".search-result")
+        expect(results).to_have_count(1)
+        expect(results.locator(".search-result__title")).to_have_text("Сервер приложения")
+        expect(results.locator(".search-result__snippet")).to_contain_text("документацию")
+        expect(results.locator("mark").first).to_contain_text("Сервер")
+        expect(results.locator("mark").nth(1)).to_contain_text("документац")
+
+        # переход к найденной статье
+        results.locator(".search-result__title").click()
+        expect(dialog).to_have_count(0)
+        expect(page).to_have_url(
+            server_url + f"/#program={program_id}&kind=user&doc=1")
+        expect(page.locator("#view-pane .article__title")).to_have_text(
+            "Сервер приложения")
+
+        # основа слова: запрос с другим окончанием находит статью
+        page.locator("#search-input").fill("документации")
+        page.locator("#search-input").press("Enter")
+        dialog = page.locator("#search-dialog")
+        expect(dialog.locator(".search-result__title")).to_have_text(
+            "Сервер приложения")
+        # пустой результат — понятное сообщение
+        page.locator("#search-query").fill("ноутбук")
+        page.locator("#search-query").press("Enter")
+        expect(dialog).to_contain_text("Ничего не найдено")
+
+
+# ----------------------------------------------------------------------
+# Встраиваемая страница документации
+# ----------------------------------------------------------------------
+@pytest.mark.e2e
+class TestEmbedPage:
+    """Сценарий 15 раздела 10.3 плана (шаг 10.5): встраиваемая страница
+    документации одной программы — только чтение, без правки."""
+
+    def test_15_embed_page(self, page, prepared_schema, server_url):
+        program_id, other_id = seed_programs(prepared_schema, [PROGRAM, OTHER_PROGRAM])
+        card = _create_doc(server_url, program_id, "e2e/embed", "Обзор системы",
+                           "Текст обзорной статьи.")
+        _create_doc(server_url, other_id, "e2e/other", "Чужая статья",
+                    "Статья другой программы.")
+
+        page.goto(f"{server_url}/embed.html?program={program_id}&kind=user&doc={card['ID']}")
+        expect(page.locator("#embed-title")).to_have_text(PROGRAM["name"])
+        expect(page.locator("#embed-view .article__title")).to_have_text("Обзор системы")
+        # только чтение: кнопок редактора нет, чужая программа не видна
+        expect(page.locator("#edit-button")).to_have_count(0)
+        expect(page.locator("#new-button")).to_have_count(0)
+        expect(page.locator("#embed-tree")).not_to_contain_text("Чужая статья")
+        # переход между статьями и адрес «Открыть в редакторе»
+        expect(page.locator("#embed-open")).to_have_attribute(
+            "href", f"/#program={program_id}&kind=user&doc={card['ID']}")
+        # без параметра doc открывается первая статья
+        page.goto(f"{server_url}/embed.html?program={program_id}")
+        expect(page.locator("#embed-view .article__title")).to_have_text("Обзор системы")

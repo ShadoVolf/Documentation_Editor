@@ -35,6 +35,7 @@ from app.api import changes as changes_api
 from app.api import docs as docs_api
 from app.api import export as export_api
 from app.api import images as images_api
+from app.api import issues as issues_api
 from app.api import programs as programs_api
 from app.api import publish as publish_api
 from app.api import releases as releases_api
@@ -243,6 +244,10 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     # API релизов GitHub (шаг 9.4): описания релизов источника
     # в историю обновлений программы.
     app.include_router(releases_api.router)
+
+    # API задач GitHub (issues): открытые и закрытые задачи источника
+    # в историю обновлений программы.
+    app.include_router(issues_api.router)
 
     # API полнотекстового поиска (шаг 10.1): все слова запроса в
     # заголовке, разделе или тексте статьи.

@@ -10,7 +10,10 @@
   `GET /repos/{owner}/{repo}/contents/{path}?ref={branch}` с заголовком
   `Accept: application/vnd.github.raw+json` (raw-медиатип обязателен
   для файлов от 1 до 100 МБ; файлы свыше 100 МБ API не отдаёт —
-  клиент возвращает ошибку, импорт пропускает такой файл).
+  клиент возвращает ошибку, импорт пропускает такой файл);
+* получение задач (issues) —
+  `GET /repos/{owner}/{repo}/issues?state=all` — открытые и закрытые
+  страницы по 100 штук; запросы на слияние отфильтровываются.
 
 Ограничения, которые клиент обрабатывает сам (раздел 8.2):
 
@@ -57,6 +60,9 @@ MAX_FILE_SIZE = 100 * 1024 * 1024
 # Ожидание сброса лимита больше часа не выполняется: скорее всего,
 # заголовок повреждён — сразу ошибка вместо часа блокировки.
 MAX_RATE_WAIT = 3700
+
+# Граница чтения задач (issues): не более 10 страниц по 100 штук.
+MAX_ISSUE_PAGES = 10
 
 
 class GitHubError(Exception):
@@ -307,6 +313,48 @@ class GitHubClient:
             })
         return releases
 
+    def list_issues(self, owner: str, repo: str, state: str = "all") -> list[dict]:
+        """Задачи (issues) репозитория — открытые и закрытые (state=all).
+
+        API issues возвращает вместе с задачами и запросы на слияние
+        (у них есть ключ `pull_request`) — они отфильтровываются:
+        историю обновлений программы пополняют только задачи.
+
+        Страницы читаются по 100 штук, пока страница не вернёт меньше
+        ста (`MAX_ISSUE_PAGES` страниц — граница, чтобы не зациклиться);
+        для большинства репозиториев хватает одного запроса.
+        """
+        owner, repo = _clean_segment(owner), _clean_segment(repo)
+        if state not in ("all", "open", "closed"):
+            state = "all"
+        issues: list[dict] = []
+        for page in range(1, MAX_ISSUE_PAGES + 1):
+            response = self._request(
+                "GET", f"/repos/{owner}/{repo}/issues",
+                params={"state": state, "per_page": 100, "page": page},
+            )
+            items = response.json()
+            for item in items:
+                if item.get("pull_request"):
+                    continue  # запрос на слияние, а не задача
+                issues.append({
+                    "number": int(item.get("number") or 0),
+                    "title": str(item.get("title") or "").strip(),
+                    "state": str(item.get("state") or "open"),
+                    "created_at": item.get("created_at"),
+                    "closed_at": item.get("closed_at"),
+                    "labels": [
+                        str(label.get("name") or "").strip()
+                        for label in (item.get("labels") or [])
+                        if isinstance(label, dict) and label.get("name")
+                    ],
+                    "user": str((item.get("user") or {}).get("login") or "").strip(),
+                    "html_url": str(item.get("html_url") or "").strip(),
+                })
+            if len(items) < 100:
+                break
+        return issues
+
     def get_branch_commit(self, owner: str, repo: str, branch: str) -> str:
         """SHA последнего коммита ветки (контрольная сумма источника, 5.5)."""
         owner, repo = _clean_segment(owner), _clean_segment(repo)
@@ -466,6 +514,7 @@ __all__ = [
     "GitHubClient",
     "GitHubError",
     "MAX_FILE_SIZE",
+    "MAX_ISSUE_PAGES",
     "MAX_RETRIES",
     "TreeEntry",
     "USER_AGENT",

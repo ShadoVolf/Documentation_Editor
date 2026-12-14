@@ -79,9 +79,10 @@ DOC_UPGRADE_COLUMNS = [
     ("SourceSyncedAt", "DATETIME NULL"),
 ]
 
-# Значение ENUM `Origin`, отсутствующее в таблицах, созданных до шага 9.4.
+# Значения ENUM `Origin`, отсутствующие в таблицах, созданных до шагов
+# 9.4 (release) и добавления задач GitHub (issue).
 ORIGIN_RELEASE_EXTENSION = "ALTER TABLE `doc_change_entry` MODIFY `Origin` " \
-    "ENUM('changelog','diff','manual','release') NOT NULL DEFAULT 'diff'"
+    "ENUM('changelog','diff','manual','release','issue') NOT NULL DEFAULT 'diff'"
 
 NEW_TABLES = (
     "documentation",
@@ -247,7 +248,12 @@ def upgrade_app_table_columns(conn) -> list[str]:
 
 
 def _extend_doc_change_entry_origin(conn) -> list[str]:
-    """Расширить перечисление Origin значением release (шаг 9.4)."""
+    """Расширить перечисление Origin значениями release и issue.
+
+    release — описания релизов GitHub (шаг 9.4), issue — задачи GitHub
+    (issues, открытые и закрытые). Проверяются оба значения: таблица,
+    у которой есть release, но нет issue, тоже обновляется.
+    """
     column = conn.execute(
         text(
             "SELECT COLUMN_TYPE AS column_type FROM information_schema.columns "
@@ -255,8 +261,12 @@ def _extend_doc_change_entry_origin(conn) -> list[str]:
             "AND table_name = 'doc_change_entry' AND column_name = 'Origin'"
         )
     ).mappings().first()
-    if not column or "release" in (column["column_type"] or ""):
+    column_type = (column or {}).get("column_type") or ""
+    if "release" in column_type and "issue" in column_type:
         return []
+    missing = [
+        name for name in ("release", "issue") if name not in column_type
+    ]
     try:
         conn.execute(text(ORIGIN_RELEASE_EXTENSION))
     except SQLAlchemyError as exc:
@@ -264,12 +274,15 @@ def _extend_doc_change_entry_origin(conn) -> list[str]:
         if code == 1142:
             raise InitError(
                 "У пользователя базы нет права ALTER для обновления таблицы "
-                "doc_change_entry (шаг 9.4: значение release перечисления "
-                "Origin). Попросите администратора базы выполнить:\n"
+                "doc_change_entry (значения "
+                + ", ".join(missing)
+                + " перечисления Origin). Попросите администратора базы выполнить:\n"
                 + ORIGIN_RELEASE_EXTENSION
             ) from exc
         raise
-    return ["doc_change_entry: расширен перечислением Origin значение release"]
+    return ["doc_change_entry: расширен перечислением Origin "
+            + ("значения " + " и ".join(missing) if len(missing) == 2
+               else "значение " + missing[0])]
 
 
 # Разбор CREATE TABLE из sql/001_init.sql в столбцы «имя — определение».

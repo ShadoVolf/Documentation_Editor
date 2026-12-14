@@ -73,6 +73,7 @@ ORIGIN_CHANGELOG = "changelog"
 ORIGIN_DIFF = "diff"
 ORIGIN_MANUAL = "manual"
 ORIGIN_RELEASE = "release"   # описание релиза GitHub (шаг 9.4)
+ORIGIN_ISSUE = "issue"       # задача GitHub (issues: открытые и закрытые)
 
 # Статусы записи.
 STATUS_PENDING = "pending"
@@ -774,7 +775,8 @@ def list_drafts(program_id: int) -> list[dict]:
                 found = date_for_changelog_item(revision["Content"], row["Text"])
                 if found is not None:
                     draft["Date"] = found.isoformat()
-        elif row["Origin"] == ORIGIN_RELEASE and row.get("EntryDate"):
+        elif row["Origin"] in (ORIGIN_RELEASE, ORIGIN_ISSUE) and row.get("EntryDate"):
+            # дата релиза (9.4) или даты задачи GitHub (закрытия/создания)
             draft["Date"] = row["EntryDate"].isoformat()
         drafts.append(draft)
     return drafts
@@ -845,8 +847,8 @@ def approve_entry(entry_id: int, user: str) -> dict:
         )
         if revision is not None:
             entry_date = date_for_changelog_item(revision["Content"], entry["Text"])
-    elif entry["Origin"] == ORIGIN_RELEASE and entry.get("EntryDate"):
-        entry_date = entry["EntryDate"]   # дата публикации релиза (9.4)
+    elif entry["Origin"] in (ORIGIN_RELEASE, ORIGIN_ISSUE) and entry.get("EntryDate"):
+        entry_date = entry["EntryDate"]   # дата релиза (9.4) или задачи GitHub
     change_id = _find_history_row(entry["ProgramID"], entry["Text"])
     if change_id is None:
         change_id = _insert_history_row(entry["ProgramID"], entry["Text"], entry_date)
@@ -988,6 +990,7 @@ __all__ = [
     "CHANGE_BLOCK_HEADERS",
     "ORIGIN_CHANGELOG",
     "ORIGIN_DIFF",
+    "ORIGIN_ISSUE",
     "ORIGIN_MANUAL",
     "STATUS_APPROVED",
     "STATUS_PENDING",

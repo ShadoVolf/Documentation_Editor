@@ -57,7 +57,8 @@ GRANT SELECT, INSERT, UPDATE, DELETE, CREATE ON dashboard.* TO 'doceditor'@'loca
 
 Для обновления уже созданной базы при переходе на версию 1.1 нужно
 право `ALTER` (шаг 9.4 расширяет `doc_change_entry`: столбец `EntryDate`
-и значение `Origin = release`); при его отсутствии приложение печатает
+и значение `Origin = release`; задачи GitHub добавляют значение
+`Origin = issue`); при его отсутствии приложение печатает
 готовые команды для администратора базы:
 
 ```sql
@@ -80,7 +81,7 @@ python tools/db_init.py --config C:\path\to\config.ini
 1. проверяет, что `programs_type` и `programs_changes` существуют; если в таблице не хватает обязательного столбца (`ID`, `Name`, `File`, `Note`, `History` / `ID`, `ProgramID`, `Text`, `Date`) — добавляет его автоматически (`ALTER TABLE ADD COLUMN` с определением из раздела 2.2 плана), без потери данных; без права `ALTER` — понятная ошибка с готовыми командами для администратора базы;
 2. создаёт семь новых таблиц из `sql/001_init.sql` (`documentation`, `documentation_image`, `documentation_revision`, `doc_change_entry`, `program_repo`, `app_user`, `app_session`; повторный запуск безопасен: существующие таблицы пропускаются);
 3. если таблица `documentation` создана старым модулем Documentation из DashBoard — добавляет недостающие столбцы (`ProgramID`, `Kind`, `SourceRepo`, `SourcePath`, `SourceSha`, `SourceSyncedAt`) и заменяет уникальный ключ с `Slug` на `(ProgramID, Kind, Slug)`, не теряя данные;
-4. сверяет все таблицы приложения с эталонной схемой `sql/001_init.sql` и добавляет недостающие столбцы автоматически (например, `EntryDate` в `doc_change_entry` для баз до шага 9.4 и значение `release` перечисления `Origin`); данные и типы существующих столбцов не изменяются;
+4. сверяет все таблицы приложения с эталонной схемой `sql/001_init.sql` и добавляет недостающие столбцы автоматически (например, `EntryDate` в `doc_change_entry` для баз до шага 9.4 и значения `release` и `issue` перечисления `Origin`); данные и типы существующих столбцов не изменяются;
 5. не удаляет и не переименовывает столбцы существующих таблиц — только добавляет недостающие.
 
 ## Аудит базы (шаг 0.1)

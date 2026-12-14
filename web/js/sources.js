@@ -11,7 +11,9 @@
 //   * экран конфликтов: сравнение локальной версии и версии из GitHub,
 //     кнопки «Взять из GitHub» и «Оставить локальную версию» (шаг 5.5);
 //   * диалог «Релизы GitHub…»: описания релизов источника как записи
-//     истории обновлений программы (шаг 9.4).
+//     истории обновлений программы (шаг 9.4);
+//   * диалог «Issues GitHub…»: открытые и закрытые задачи источника
+//     как записи истории обновлений программы.
 //
 // Токен GitHub вводится в диалоге «Настройки» и хранится только
 // в локальном config.ini (см. settings.js).
@@ -19,6 +21,7 @@
 import { api } from "./api.js";
 import { confirmBox, dialog, el } from "./dom.js";
 import { openDraftsDialog } from "./changes.js";
+import { openIssues } from "./issues.js";
 import { openReleases } from "./releases.js";
 
 const STATE_COLORS = {
@@ -64,6 +67,13 @@ export function openSourcesPanel({ programId, programName, onDocsChanged, onDraf
       onDraftsChanged: () => { if (onDraftsChanged) onDraftsChanged(); },
     }),
   });
+  const issuesButton = el("button", {
+    class: "btn", type: "button", text: "Issues GitHub…", id: "sources-issues",
+    onClick: () => openIssues({
+      programId,
+      onDraftsChanged: () => { if (onDraftsChanged) onDraftsChanged(); },
+    }),
+  });
 
   const { backdrop, body, footer } = dialog(
     `GitHub — ${programName || `Программа №${programId}`}`,
@@ -76,7 +86,7 @@ export function openSourcesPanel({ programId, programName, onDocsChanged, onDraf
     formWrap,
     message,
   );
-  footer.append(conflictsButton, releasesButton, el("button", {
+  footer.append(conflictsButton, releasesButton, issuesButton, el("button", {
     type: "button", text: "Закрыть", onClick: () => backdrop.remove(),
   }));
   document.body.appendChild(backdrop);

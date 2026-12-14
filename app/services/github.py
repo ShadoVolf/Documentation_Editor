@@ -333,10 +333,23 @@ class GitHubClient:
                 "GET", f"/repos/{owner}/{repo}/issues",
                 params={"state": state, "per_page": 100, "page": page},
             )
-            items = response.json()
+            try:
+                items = response.json()
+            except ValueError as exc:
+                # тело не JSON: страницу прокси или HTML-ошибку вместо ответа
+                raise GitHubError(
+                    "GitHub вернул ответ в неожиданном формате: тело без JSON "
+                    "вместо списка задач. Повторите позже.",
+                    status=502,
+                ) from exc
+            if not isinstance(items, list):
+                raise GitHubError(
+                    "GitHub вернул неожиданный формат списка задач. Повторите позже.",
+                    status=502,
+                )
             for item in items:
-                if item.get("pull_request"):
-                    continue  # запрос на слияние, а не задача
+                if not isinstance(item, dict) or item.get("pull_request"):
+                    continue  # запрос на слияние или неожиданный элемент
                 issues.append({
                     "number": int(item.get("number") or 0),
                     "title": str(item.get("title") or "").strip(),

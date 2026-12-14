@@ -16,12 +16,23 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from app.db import DatabaseError, fetchall
+from app.db import DatabaseError, _extract_code, fetchall
 from app.services import changes as changes_service
-from app.services.changes import ORIGIN_ISSUE
+from app.services.changes import ORIGIN_ISSUE, ChangeError
 
 # Максимум задач, ставимых в очередь за один запрос (кнопка «Предложить»).
 PROPOSE_LIMIT = 100
+
+# Сообщение для базы, в которой перечисление Origin не обновлено
+# (не хватило права ALTER при запуске сервера: коды 1264/1265 MySQL —
+# «Data truncated for column 'Origin'» при вставке Origin = issue).
+ENUM_MESSAGE = (
+    "В таблице doc_change_entry нет значения issue перечисления Origin: "
+    "база не обновлена при запуске сервера (обычно не хватило права ALTER). "
+    "Попросите администратора базы выполнить:\n"
+    "ALTER TABLE `doc_change_entry` MODIFY `Origin` "
+    "ENUM('changelog','diff','manual','release','issue') NOT NULL DEFAULT 'diff';"
+)
 
 
 def issue_entry_text(issue: dict) -> str:
@@ -69,10 +80,34 @@ def propose_issues(program_id: int, entries: list[dict], user: str) -> dict:
         try:
             changes_service.propose_record(program_id, record, user, entry_date=entry_date)
             proposed += 1
-        except DatabaseError:
+        except DatabaseError as exc:
+            code = _db_error_code(exc)
+            if code in (1264, 1265):
+                # перечисление Origin в базе без значения issue: понятное
+                # сообщение вместо ошибки «Data truncated»
+                raise ChangeError(ENUM_MESSAGE, status=500) from exc
+            if code != 1062:
+                raise
             # одновременная вставка того же текста: уникальный ключ
             duplicates += 1
     return {"proposed": proposed, "duplicates": duplicates}
+
+
+def _db_error_code(exc: Exception) -> int | None:
+    """Код MySQL из цепочки DatabaseError → SQLAlchemy → PyMySQL.
+
+    DatabaseError от `execute` не несёт `.orig`: код ошибки ищется по
+    цепочке причин (`__cause__`, `.orig`) до первого распознанного.
+    """
+    current: BaseException | None = exc
+    for _ in range(4):
+        code, _ = _extract_code(current)
+        if code is not None:
+            return code
+        current = getattr(current, "__cause__", None) or getattr(current, "orig", None)
+        if current is None:
+            return None
+    return None
 
 
 def _parse_date(value) -> datetime | None:

@@ -17,7 +17,7 @@ from sqlalchemy import text
 from app import db as app_db
 from app.api import issues as issues_api
 from app.server import create_app
-from app.services.github import GitHubClient
+from app.services.github import GitHubClient, GitHubError
 from app.services.issues import issue_entry_text
 from tests.conftest import make_test_config, seed_programs
 
@@ -125,6 +125,42 @@ class TestGitHubClient:
         assert issues[99]["number"] == 100
         assert issues[100]["number"] == 101
         assert issues[199]["number"] == 200
+
+    def test_non_json_body_raises_github_error(self):
+        """Тело без JSON (страница прокси) — GitHubError, а не падение 500."""
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(
+                200, text="<html><body>Blocked by proxy</body></html>",
+                headers={"content-type": "text/html"},
+            )
+
+        client = GitHubClient(transport=httpx.MockTransport(handler))
+        with pytest.raises(GitHubError) as exc_info:
+            client.list_issues(OWNER, REPO)
+        assert exc_info.value.status == 502
+        assert "формате" in str(exc_info.value)
+
+    def test_object_body_raises_github_error(self):
+        """JSON-объект вместо списка задач — GitHubError со статусом 502."""
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(200, json={"message": "Unexpected"})
+
+        client = GitHubClient(transport=httpx.MockTransport(handler))
+        with pytest.raises(GitHubError) as exc_info:
+            client.list_issues(OWNER, REPO)
+        assert exc_info.value.status == 502
+
+    def test_non_dict_items_are_skipped(self):
+        """Неожиданные элементы списка (строки, null) не роняют разбор."""
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(200, json=[ISSUES[0], None, "мусор", ISSUES[1]])
+
+        client = GitHubClient(transport=httpx.MockTransport(handler))
+        issues = client.list_issues(OWNER, REPO)
+        assert [item["number"] for item in issues] == [12, 11]
 
 
 # ----------------------------------------------------------------------
@@ -261,6 +297,36 @@ class TestIssuesApi:
         response = client.get(
             f"/api/programs/{program_id}/issues", params={"source_id": 999})
         assert response.status_code == 404
+
+    def test_propose_without_issue_enum_gives_clear_error(
+        self, client, program_id, prepared_schema,
+    ):
+        """База без значения issue перечисления Origin: понятное сообщение.
+
+        Воспроизведение ошибки пользователя: у пользователя базы нет
+        права ALTER, миграция при запуске не выполнилась, POST падал
+        с ошибкой «Data truncated». Теперь — 500 с готовой командой
+        ALTER для администратора базы.
+        """
+        from tools.db_init import run_init
+
+        add_source(program_id)
+        with prepared_schema.begin() as conn:
+            conn.execute(text(
+                "ALTER TABLE `doc_change_entry` MODIFY `Origin` "
+                "ENUM('changelog','diff','manual','release') "
+                "NOT NULL DEFAULT 'diff'"))
+            conn.commit()
+        try:
+            response = client.post(f"/api/programs/{program_id}/issues", json={
+                "Entries": [{"Text": "Задача #11: Закрытая задача",
+                             "Date": "2026-12-03T18:30:00Z"}]})
+            assert response.status_code == 500
+            detail = response.json()["detail"]
+            assert "issue" in detail and "ALTER TABLE" in detail
+        finally:
+            # восстановить перечисление для остальных тестов сессии
+            run_init(make_test_config())
 
 
 # ----------------------------------------------------------------------

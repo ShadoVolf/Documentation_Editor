@@ -1,19 +1,24 @@
-"""tools/db_init.py — создание таблиц приложения и проверка существующих.
+"""tools/db_init.py — создание таблиц приложения и выравнивание схемы.
 
 Выполняется при первом запуске сервера и повторно при обновлении версии.
 Повторный запуск не изменяет данные и не завершается ошибкой.
 
 Что делает:
     1. Проверяет, что таблицы программ `programs_type` и `programs_changes`
-       существуют и содержат нужные столбцы (ID, ProgramID, Text, Date).
+       существуют; недостающие столбцы добавляет автоматически (ALTER TABLE
+       ADD COLUMN с определением из эталонной схемы).
     2. Создаёт семь новых таблиц из sql/001_init.sql.
     3. Если таблица `documentation` уже создана модулем Documentation из
        DashBoard (старая схема: уникальный ключ только по Slug) — добавляет
        недостающие столбцы и заменяет уникальный ключ на (ProgramID, Kind, Slug).
-    4. Если у пользователя базы нет права создавать таблицы — печатает
+    4. Доводит все таблицы приложения до эталонной схемы: недостающие
+       столбцы добавляются автоматически (например, `EntryDate` и значение
+       `release` перечисления `Origin` в `doc_change_entry` для баз до шага 9.4).
+    5. Если у пользователя базы нет права создавать таблицы — печатает
        инструкцию для администратора базы с путём к sql/001_init.sql.
 
-Существующие таблицы программ скрипт не изменяет.
+Данные существующих таблиц не удаляются и не переименовываются: добавляются
+только отсутствующие столбцы (и расширяется перечисление `Origin`).
 
 Запуск:
     python tools/db_init.py [--config путь/к/config.ini]
@@ -36,10 +41,32 @@ from app.config import Config, ConfigError, load_config  # noqa: E402
 REPO_ROOT = Path(__file__).resolve().parent.parent
 INIT_SQL = REPO_ROOT / "sql" / "001_init.sql"
 
-# Обязательные столбцы существующих таблиц программ.
+# Обязательные столбцы существующих таблиц программ. Если таблица есть,
+# а какого-то столбца нет — он добавляется автоматически (REQUIRED_COLUMNS
+# описывает минимум для работы приложения, ESSENTIAL_COLUMN_SQL — определения
+# для ALTER TABLE ADD COLUMN).
 REQUIRED_COLUMNS = {
-    "programs_type": {"ID", "Name"},
+    "programs_type": {"ID", "Name", "File", "Note", "History"},
     "programs_changes": {"ID", "ProgramID", "Text", "Date"},
+}
+
+# Определения обязательных столбцов существующих таблиц программ для
+# авто-добавления. Совпадают с sql/002_existing_tables_test.sql (раздел 2.2
+# плана): таблицы в рабочей базе те же, но столбец может отсутствовать.
+ESSENTIAL_COLUMN_SQL = {
+    "programs_type": {
+        "ID": "INTEGER(11) UNSIGNED NOT NULL AUTO_INCREMENT",
+        "Name": "CHAR(30) COLLATE cp1251_general_ci DEFAULT NULL",
+        "File": "CHAR(30) COLLATE cp1251_general_ci DEFAULT NULL",
+        "Note": "CHAR(50) COLLATE cp1251_general_ci DEFAULT NULL",
+        "History": "LONGTEXT COLLATE cp1251_general_ci",
+    },
+    "programs_changes": {
+        "ID": "INTEGER(10) UNSIGNED NOT NULL AUTO_INCREMENT",
+        "ProgramID": "INTEGER(11) DEFAULT NULL",
+        "Text": "TEXT COLLATE cp1251_general_ci",
+        "Date": "TIMESTAMP NULL DEFAULT NULL ON UPDATE CURRENT_TIMESTAMP",
+    },
 }
 
 # Столбцы, добавляемые в `documentation` старого формата (модуль DashBoard).
@@ -51,6 +78,10 @@ DOC_UPGRADE_COLUMNS = [
     ("SourceSha", "CHAR(40) NULL"),
     ("SourceSyncedAt", "DATETIME NULL"),
 ]
+
+# Значение ENUM `Origin`, отсутствующее в таблицах, созданных до шага 9.4.
+ORIGIN_RELEASE_EXTENSION = "ALTER TABLE `doc_change_entry` MODIFY `Origin` " \
+    "ENUM('changelog','diff','manual','release') NOT NULL DEFAULT 'diff'"
 
 NEW_TABLES = (
     "documentation",
@@ -116,8 +147,17 @@ def table_exists(conn, table: str) -> bool:
     return bool(rows and rows["cnt"])
 
 
-def check_existing_tables(conn) -> None:
-    """Проверить таблицы программ: существуют и содержат нужные столбцы."""
+def check_existing_tables(conn) -> list[str]:
+    """Проверить таблицы программ; недостающие столбцы добавить автоматически.
+
+    Таблицы программ уже существуют в рабочей базе (приложение работает
+    поверх них). Если какого-то обязательного столбца нет — он добавляется
+    ALTER TABLE ADD COLUMN с определением из ESSENTIAL_COLUMN_SQL; данные
+    существующих строк не затрагиваются. Отсутствующая сама таблица —
+    по-прежнему ошибка: база выбрана неверно.
+    Возвращает список действий (строки «добавлен столбец …») для журнала.
+    """
+    actions: list[str] = []
     for table, required in REQUIRED_COLUMNS.items():
         if not table_exists(conn, table):
             raise InitError(
@@ -127,12 +167,149 @@ def check_existing_tables(conn) -> None:
             )
         columns = show_columns(conn, table)
         missing = required - columns
-        if missing:
+        if not missing:
+            continue
+        try:
+            for name in sorted(missing):
+                definition = ESSENTIAL_COLUMN_SQL[table][name]
+                conn.execute(
+                    text(f"ALTER TABLE `{table}` ADD COLUMN `{name}` {definition}")
+                )
+                actions.append(f"добавлен столбец {table}.{name}")
+            conn.commit()
+        except SQLAlchemyError as exc:
+            code, _ = app_db._extract_code(getattr(exc, "orig", None) or exc)
+            if code == 1142:
+                raise InitError(
+                    f"В таблице `{table}` нет столбцов: "
+                    + ", ".join(sorted(missing))
+                    + ". Добавить их автоматически не вышло: у пользователя "
+                    "базы нет права ALTER. Попросите администратора базы "
+                    "выполнить:\n"
+                    + ";\n".join(
+                        f"ALTER TABLE `{table}` ADD COLUMN `{name}` "
+                        f"{ESSENTIAL_COLUMN_SQL[table][name]}"
+                        for name in sorted(missing)
+                    )
+                ) from exc
+            raise
+    return actions
+
+
+def upgrade_app_table_columns(conn) -> list[str]:
+    """Добавить в таблицы приложения недостающие столбцы (авто-миграция).
+
+    Для каждой таблицы приложения, которая уже существует, сравниваются
+    фактические столбцы с эталонной схемой sql/001_init.sql; отсутствующие
+    столбцы добавляются ALTER TABLE ADD COLUMN с тем же определением, что
+    в эталоне. Данные не изменяются; типы существующих столбцов и ключи
+    не трогаются (уникальный ключ uq_doc_slug заменяется отдельно —
+    upgrade_documentation_table).
+
+    Возвращает список действий для журнала; пустой список — база уже
+    соответствует схеме.
+    """
+    actions: list[str] = []
+    reference = reference_columns()
+    for table, columns_sql in reference.items():
+        if not table_exists(conn, table):
+            continue  # таблицы нет — её создаст create_new_tables
+        present = show_columns(conn, table)
+        missing = [
+            (name, definition)
+            for name, definition in columns_sql
+            if name not in present
+        ]
+        if not missing:
+            continue
+        statements = [
+            f"ALTER TABLE `{table}` ADD COLUMN `{name}` {definition}"
+            for name, definition in missing
+        ]
+        try:
+            for statement in statements:
+                conn.execute(text(statement))
+        except SQLAlchemyError as exc:
+            code, _ = app_db._extract_code(getattr(exc, "orig", None) or exc)
+            if code == 1142:
+                raise InitError(
+                    f"Таблица `{table}` не соответствует схеме: нет столбцов "
+                    + ", ".join(name for name, _ in missing)
+                    + ". Добавить их автоматически не вышло: у пользователя "
+                    "базы нет права ALTER. Попросите администратора базы "
+                    "выполнить:\n" + ";\n".join(statements)
+                ) from exc
+            raise
+        for name, _definition in missing:
+            actions.append(f"добавлен столбец {table}.{name}")
+    conn.commit()
+    return actions
+
+
+def _extend_doc_change_entry_origin(conn) -> list[str]:
+    """Расширить перечисление Origin значением release (шаг 9.4)."""
+    column = conn.execute(
+        text(
+            "SELECT COLUMN_TYPE AS column_type FROM information_schema.columns "
+            "WHERE table_schema = DATABASE() "
+            "AND table_name = 'doc_change_entry' AND column_name = 'Origin'"
+        )
+    ).mappings().first()
+    if not column or "release" in (column["column_type"] or ""):
+        return []
+    try:
+        conn.execute(text(ORIGIN_RELEASE_EXTENSION))
+    except SQLAlchemyError as exc:
+        code, _ = app_db._extract_code(getattr(exc, "orig", None) or exc)
+        if code == 1142:
             raise InitError(
-                f"В таблице `{table}` нет ожидаемых столбцов: "
-                + ", ".join(sorted(missing))
-                + ". Проверьте, что база рабочая (раздел 2.2 плана)."
-            )
+                "У пользователя базы нет права ALTER для обновления таблицы "
+                "doc_change_entry (шаг 9.4: значение release перечисления "
+                "Origin). Попросите администратора базы выполнить:\n"
+                + ORIGIN_RELEASE_EXTENSION
+            ) from exc
+        raise
+    return ["doc_change_entry: расширен перечислением Origin значение release"]
+
+
+# Разбор CREATE TABLE из sql/001_init.sql в столбцы «имя — определение».
+_COLUMN_RE = re.compile(r"^\s*`(\w+)`\s+(.+?)\s*$")
+
+
+def reference_columns() -> dict[str, list[tuple[str, str]]]:
+    """Эталонные столбцы таблиц приложения из sql/001_init.sql.
+
+    Возвращает {таблица: [(имя, определение-без-имени), …]} в порядке
+    определения. Разбираются только операторы CREATE TABLE: строка «столбец»
+    внутри скобок — начинается с `имя`, продолжается до запятой на верхнем
+    уровне (ключи PRIMARY/UNIQUE/KEY/CONSTRAINT пропускаются).
+    """
+    result: dict[str, list[tuple[str, str]]] = {}
+    current_table: str | None = None
+    depth = 0
+    for statement in read_statements(INIT_SQL):
+        match = _TABLE_NAME_RE.match(statement)
+        if not match:
+            continue
+        current_table = match.group(1)
+        result.setdefault(current_table, [])
+        body_start = statement.find("(")
+        if body_start < 0:
+            continue
+        for line in statement[body_start + 1:].splitlines():
+            stripped = line.strip().rstrip(",")
+            if not stripped or stripped.startswith(")"):
+                continue
+            upper = stripped.upper()
+            if upper.startswith(("PRIMARY", "UNIQUE", "KEY", "CONSTRAINT", ")")):
+                continue
+            depth = line.count("(") - line.count(")")
+            if depth > 0 and not stripped.startswith("`"):
+                continue
+            column = _COLUMN_RE.match(stripped)
+            if column:
+                result[current_table].append((column.group(1), column.group(2)))
+    return result
 
 
 def upgrade_documentation_table(conn) -> list[str]:
@@ -174,46 +351,14 @@ def upgrade_documentation_table(conn) -> list[str]:
 def upgrade_doc_change_entry(conn) -> list[str]:
     """Обновить `doc_change_entry` до текущей схемы (шаг 9.4).
 
-    Добавляет столбец `EntryDate` (дата записи — дата релиза GitHub) и
-    значение `release` перечисления `Origin` для таблиц, созданных до
-    шага 9.4. Уже обновлённая таблица не меняется. Без права ALTER —
-    понятная инструкция администратору базы.
+    Столбцы, включая `EntryDate` (дата записи — дата релиза GitHub),
+    добавляет общий механизм upgrade_app_table_columns. Здесь остаётся
+    расширение значения `release` перечисления `Origin` (ALTER MODIFY,
+    а не ADD COLUMN) для таблиц, созданных до шага 9.4. Уже обновлённая
+    таблица не меняется. Без права ALTER — понятная инструкция
+    администратору базы.
     """
-    columns = conn.execute(
-        text(
-            "SELECT COLUMN_NAME, COLUMN_TYPE FROM information_schema.columns "
-            "WHERE table_schema = DATABASE() AND table_name = 'doc_change_entry'"
-        )
-    ).mappings().all()
-    if not columns:
-        return []  # таблицы ещё нет — её создаст create_new_tables
-    present = {row["COLUMN_NAME"]: (row["COLUMN_TYPE"] or "") for row in columns}
-    statements = []
-    if "EntryDate" not in present:
-        statements.append(
-            "ALTER TABLE `doc_change_entry` "
-            "ADD COLUMN `EntryDate` DATETIME NULL AFTER `Replaced`")
-    if "release" not in present.get("Origin", ""):
-        statements.append(
-            "ALTER TABLE `doc_change_entry` MODIFY `Origin` "
-            "ENUM('changelog','diff','manual','release') NOT NULL DEFAULT 'diff'")
-    if not statements:
-        return []
-    for statement in statements:
-        try:
-            conn.execute(text(statement))
-        except SQLAlchemyError as exc:
-            code, _ = app_db._extract_code(getattr(exc, "orig", None) or exc)
-            if code == 1142:
-                raise InitError(
-                    "У пользователя базы нет права ALTER для обновления таблицы "
-                    "doc_change_entry (шаг 9.4: столбец EntryDate и Origin = "
-                    "release). Попросите администратора базы выполнить:\n"
-                    + ";\n".join(statements)
-                ) from exc
-            raise
-    conn.commit()
-    return ["doc_change_entry: " + "; ".join(statements)]
+    return _extend_doc_change_entry_origin(conn)
 
 
 def create_new_tables(conn) -> list[str]:
@@ -263,9 +408,10 @@ def run_init(cfg: Config) -> tuple[list[str], list[str]]:
     engine = app_db.create_engine_from_config(cfg)
     try:
         with engine.connect() as conn:
-            check_existing_tables(conn)
-            actions = upgrade_documentation_table(conn)
+            actions = check_existing_tables(conn)
+            actions += upgrade_documentation_table(conn)
             created = create_new_tables(conn)
+            actions += upgrade_app_table_columns(conn)
             actions += upgrade_doc_change_entry(conn)
     except InitError:
         raise
@@ -313,7 +459,7 @@ def main(argv: list[str] | None = None) -> int:
 
     print(f"База: {cfg.db_user}@{cfg.db_host}:{cfg.db_port}/{cfg.db_name}")
     for action in actions:
-        print(f"Обновление таблицы documentation: {action}")
+        print(f"Обновление схемы: {action}")
     print(f"Таблицы приложения на месте: {', '.join(created_tables)}")
     print("Готово.")
     return 0

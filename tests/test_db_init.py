@@ -65,11 +65,51 @@ class TestReadStatements:
 class TestRequiredColumns:
     def test_required_columns_constant(self):
         assert db_init.REQUIRED_COLUMNS["programs_changes"] == {"ID", "ProgramID", "Text", "Date"}
-        assert "ID" in db_init.REQUIRED_COLUMNS["programs_type"]
+        assert db_init.REQUIRED_COLUMNS["programs_type"] == {"ID", "Name", "File", "Note", "History"}
+        # определения обязательных столбцов для авто-добавления — на каждую
+        # обязательную колонку есть ALTER TABLE ADD COLUMN определение
+        for table, required in db_init.REQUIRED_COLUMNS.items():
+            assert required <= set(db_init.ESSENTIAL_COLUMN_SQL[table]), table
         # таблицы приложения: статьи, изображения, ревизии, записи изменений,
         # источники и таблицы входа по паролю (шаг 9.1)
         assert len(db_init.NEW_TABLES) == 7
         assert {"app_user", "app_session"} <= set(db_init.NEW_TABLES)
+
+    def test_reference_columns_matches_schema(self):
+        """Эталонные столбцы из sql/001_init.sql содержат ключевые поля таблиц."""
+        reference = db_init.reference_columns()
+        assert set(reference) == set(db_init.NEW_TABLES)
+        doc_columns = {name for name, _ in reference["documentation"]}
+        assert {"ProgramID", "Kind", "SourceRepo", "SourcePath", "SourceSha",
+                "SourceSyncedAt"} <= doc_columns
+        change_columns = {name for name, _ in reference["doc_change_entry"]}
+        assert {"EntryDate", "Origin", "TextHash", "Status"} <= change_columns
+        session_columns = {name for name, _ in reference["app_session"]}
+        assert {"TokenHash", "UserID", "ExpiresAt"} <= session_columns
+
+    def test_reference_columns_skips_indexes_and_empty_lines(self, tmp_path, monkeypatch):
+        """Парсер эталона пропускает ключи, пустые строки и строки без «`имя`»."""
+        sql = tmp_path / "reference.sql"
+        sql.write_text(
+            "-- комментарий\n"
+            "CREATE TABLE `t1` (\n"
+            "  `ID` INT NOT NULL AUTO_INCREMENT,\n"
+            "  `Name` VARCHAR(30) DEFAULT NULL,\n"
+            "  PRIMARY KEY (`ID`),\n"
+            "  UNIQUE KEY `uq` (`Name`),\n"
+            "  KEY `idx` (`Name`)\n"
+            ");\n"
+            "\n"
+            "CREATE TABLE `t2` (`ID` INT);\n"
+            "ALTER TABLE `t2` ADD COLUMN `X` INT;\n",
+            encoding="utf-8",
+        )
+        monkeypatch.setattr(db_init, "INIT_SQL", sql)
+        reference = db_init.reference_columns()
+        assert [name for name, _ in reference["t1"]] == ["ID", "Name"]
+        assert reference["t1"][1] == ("Name", "VARCHAR(30) DEFAULT NULL")
+        assert [name for name, _ in reference["t2"]] == ["ID"]
+        # строка «) ENGINE=…» после скобок не разбирается как столбец
 
 
 # ======================================================================
@@ -228,19 +268,159 @@ def test_missing_programs_tables_raises_clear_error(db_engine):
         run_init(make_test_config())
 
 
-def test_missing_required_column_raises(db_engine):
-    """Отсутствие обязательного столбца даёт ошибку с именем столбца."""
-    from tests.conftest import make_test_config
+def test_missing_required_column_added_automatically(db_engine):
+    """Отсутствие обязательного столбца в таблице программ — столбец
+    добавляется автоматически, без ошибки и без потери данных.
+
+    Раньше отсутствие столбца завершало инициализацию ошибкой; теперь
+    init сам добавляет недостающие колонки (запрос пользователя:
+    «если в БД в таблице не хватает каких-то колонок для работы программы,
+    она должна их туда добавить»).
+    """
+    from tests.conftest import make_test_config, seed_changes, seed_programs
+
+    program_id = seed_programs(
+        db_engine, [{"name": "Программа", "file": "prog.exe", "note": "заметка"}]
+    )[0]
+    seed_changes(db_engine, program_id, ["запись до удаления столбца"])
 
     with db_engine.connect() as conn:
         conn.execute(text("ALTER TABLE `programs_changes` DROP COLUMN `Date`"))
+        conn.execute(text("ALTER TABLE `programs_type` DROP COLUMN `History`"))
         conn.commit()
+
+    created, actions = run_init(make_test_config())
+    assert set(created) >= set(db_init.NEW_TABLES)
+    assert "добавлен столбец programs_changes.Date" in actions
+    assert "добавлен столбец programs_type.History" in actions
+
+    with db_engine.connect() as conn:
+        date_present = conn.execute(
+            text("SHOW COLUMNS FROM `programs_changes` LIKE 'Date'")).all()
+        history_present = conn.execute(
+            text("SHOW COLUMNS FROM `programs_type` LIKE 'History'")).all()
+        text_rows = conn.execute(
+            text("SELECT `Text` FROM `programs_changes`")).scalars().all()
+    assert date_present, "столбец programs_changes.Date не добавлен"
+    assert history_present, "столбец programs_type.History не добавлен"
+    assert text_rows == ["запись до удаления столбца"]  # данные не потеряны
+
+    # Повторный запуск — больше ничего не меняется.
+    _created2, actions2 = run_init(make_test_config())
+    assert actions2 == []
+
+
+def test_missing_app_table_column_added_automatically(prepared_schema):
+    """Недостающий столбец в таблице приложения добавляется автоматически.
+
+    Имитация базы, созданной до текущей схемы: в `program_repo` нет
+    `Include`, в `app_user` нет `Name`, в `doc_change_entry` нет `EntryDate`
+    и значения `release` перечисления `Origin`.
+    """
+    from tests.conftest import make_test_config
+
+    with prepared_schema.connect() as conn:
+        conn.execute(text("ALTER TABLE `program_repo` DROP COLUMN `Include`"))
+        conn.execute(text("ALTER TABLE `app_user` DROP COLUMN `Name`"))
+        conn.execute(text("ALTER TABLE `doc_change_entry` DROP COLUMN `EntryDate`"))
+        conn.execute(
+            text("ALTER TABLE `doc_change_entry` MODIFY `Origin` "
+                 "ENUM('changelog','diff','manual') NOT NULL DEFAULT 'diff'"))
+        conn.commit()
+
+    created, actions = run_init(make_test_config())
+    assert set(created) >= set(db_init.NEW_TABLES)
+    assert "добавлен столбец program_repo.Include" in actions
+    assert "добавлен столбец app_user.Name" in actions
+    assert any("EntryDate" in action for action in actions)
+    assert any("release" in action for action in actions)
+
+    with prepared_schema.connect() as conn:
+        include_present = conn.execute(
+            text("SHOW COLUMNS FROM `program_repo` LIKE 'Include'")).all()
+        name_present = conn.execute(
+            text("SHOW COLUMNS FROM `app_user` LIKE 'Name'")).all()
+        origin = conn.execute(
+            text(
+                "SELECT COLUMN_TYPE FROM information_schema.columns "
+                "WHERE table_schema = DATABASE() AND table_name = 'doc_change_entry' "
+                "AND column_name = 'Origin'")).scalar()
+    assert include_present, "столбец program_repo.Include не добавлен"
+    assert name_present, "столбец app_user.Name не добавлен"
+    assert "release" in origin
+
+    # Повторный запуск — больше ничего не меняется.
+    _created2, actions2 = run_init(make_test_config())
+    assert actions2 == []
+
+
+def test_missing_programs_column_without_alter_privilege(prepared_schema, monkeypatch):
+    """Нет права ALTER на таблицы программ — понятная ошибка с SQL для админа.
+
+    Отказ права имитируется на уровне соединения: ALTER поднимает
+    PyMySQL 1142, остальные запросы выполняются. Ошибка содержит имя
+    таблицы, имя столбца и готовую команду ALTER TABLE.
+    """
+    from tests.conftest import make_test_config
+
+    with prepared_schema.connect() as conn:
+        conn.execute(text("ALTER TABLE `programs_changes` DROP COLUMN `Date`"))
+        conn.commit()
+
+    denied = SAOperationalError(
+        "statement", {}, PyMySQLOperationalError(1142, "ALTER command denied")
+    )
+    denied.orig = PyMySQLOperationalError(1142, "ALTER command denied")
+
+    class _DenyAlterConnection:
+        """Прокси соединения: ALTER-запросы поднимают отказ права 1142."""
+
+        def __init__(self, conn):
+            self._conn = conn
+
+        def execute(self, statement, *args, **kwargs):
+            if str(statement).lstrip().upper().startswith("ALTER"):
+                raise denied
+            return self._conn.execute(statement, *args, **kwargs)
+
+        def __getattr__(self, item):
+            return getattr(self._conn, item)
+
+        def __enter__(self):
+            self._conn.__enter__()
+            return self
+
+        def __exit__(self, *exc):
+            return self._conn.__exit__(*exc)
+
+    real_create_engine = db_init.app_db.create_engine_from_config
+
+    class _DenyAlterEngine:
+        """Движок-обёртка: отдаёт соединения с отказывающим ALTER."""
+
+        def __init__(self, engine):
+            self._engine = engine
+
+        def connect(self):
+            inner = self._engine.connect()
+            return _DenyAlterConnection(inner)
+
+        def dispose(self):
+            self._engine.dispose()
+
+    def fake_create_engine(cfg):
+        return _DenyAlterEngine(real_create_engine(cfg))
+
+    monkeypatch.setattr(db_init.app_db, "create_engine_from_config", fake_create_engine)
     try:
         with pytest.raises(InitError) as exc_info:
             run_init(make_test_config())
-        assert "Date" in str(exc_info.value)
+        message = str(exc_info.value)
+        assert "programs_changes" in message
+        assert "ALTER TABLE `programs_changes` ADD COLUMN `Date`" in message
     finally:
-        with db_engine.connect() as conn:
+        monkeypatch.undo()
+        with prepared_schema.connect() as conn:
             conn.execute(
                 text(
                     "ALTER TABLE `programs_changes` "
@@ -249,6 +429,75 @@ def test_missing_required_column_raises(db_engine):
                 )
             )
             conn.commit()
+
+
+def test_missing_app_column_without_alter_privilege(prepared_schema, monkeypatch):
+    """Нет права ALTER на таблицу приложения — понятная ошибка с SQL.
+
+    Таблица `program_repo` без столбца `Include`: ALTER поднимает отказ
+    права 1142, ошибка содержит имя таблицы, столбца и команду ALTER.
+    """
+    from tests.conftest import make_test_config
+
+    with prepared_schema.connect() as conn:
+        conn.execute(text("ALTER TABLE `program_repo` DROP COLUMN `Include`"))
+        conn.commit()
+
+    denied = SAOperationalError(
+        "statement", {}, PyMySQLOperationalError(1142, "ALTER command denied")
+    )
+    denied.orig = PyMySQLOperationalError(1142, "ALTER command denied")
+
+    class _DenyAlterConnection:
+        def __init__(self, conn):
+            self._conn = conn
+
+        def execute(self, statement, *args, **kwargs):
+            if str(statement).lstrip().upper().startswith("ALTER"):
+                raise denied
+            return self._conn.execute(statement, *args, **kwargs)
+
+        def __getattr__(self, item):
+            return getattr(self._conn, item)
+
+        def __enter__(self):
+            self._conn.__enter__()
+            return self
+
+        def __exit__(self, *exc):
+            return self._conn.__exit__(*exc)
+
+    real_create_engine = db_init.app_db.create_engine_from_config
+
+    class _DenyAlterEngine:
+        def __init__(self, engine):
+            self._engine = engine
+
+        def connect(self):
+            return _DenyAlterConnection(self._engine.connect())
+
+        def dispose(self):
+            self._engine.dispose()
+
+    def fake_create_engine(cfg):
+        return _DenyAlterEngine(real_create_engine(cfg))
+
+    monkeypatch.setattr(db_init.app_db, "create_engine_from_config", fake_create_engine)
+    try:
+        with pytest.raises(InitError) as exc_info:
+            run_init(make_test_config())
+        message = str(exc_info.value)
+        assert "program_repo" in message
+        assert "Include" in message
+        assert "ALTER TABLE `program_repo` ADD COLUMN `Include`" in message
+    finally:
+        monkeypatch.undo()
+        # столбец вернёт повторный запуск run_init без прокси
+        run_init(make_test_config())
+        with prepared_schema.connect() as conn:
+            present = conn.execute(
+                text("SHOW COLUMNS FROM `program_repo` LIKE 'Include'")).all()
+        assert present, "столбец program_repo.Include не восстановлен"
 
 
 def test_no_create_privilege_prints_admin_instruction(prepared_schema, monkeypatch, capsys):

@@ -73,7 +73,7 @@ class TestDbInitCLI:
         assert code == 0
         out = capsys.readouterr().out
         assert "Готово." in out
-        assert "documentation.Kind" in out
+        assert "Обновление схемы: добавлен столбец documentation.Kind" in out
         assert "program_repo" in out
 
 

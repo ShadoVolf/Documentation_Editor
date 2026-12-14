@@ -1003,3 +1003,34 @@ class TestResolveWithImages:
             id=doc_id,
         )
         assert [image["Placeholder"] for image in images] == ["screenshot"]
+
+
+# ----------------------------------------------------------------------
+# source_view: дата приходит datetime из БД и готовой ISO-строкой из view
+# ----------------------------------------------------------------------
+@pytest.mark.no_db
+def test_source_view_datetime_and_prebuilt_view():
+    """Повторный source_view над готовым view не падает на LastSyncAt.
+
+    Воспроизводит AttributeError «'str' object has no attribute
+    'isoformat'» из трейсбека list_issues: list_sources() возвращает
+    view с ISO-строкой LastSyncAt, и ответ API вызывал source_view()
+    второй раз — на datetime.isoformat() это падало, как только у
+    источника появлялась дата синхронизации.
+    """
+    from datetime import datetime
+
+    from app.services.sources import source_view
+
+    row = {
+        "ID": 7, "ProgramID": 3, "Owner": "example", "Repo": "docs",
+        "Branch": "main", "Path": "docs", "Include": "*.md",
+        "LastCommitSha": "abc123", "LastSyncAt": datetime(2026, 12, 14, 18, 30, 5),
+    }
+    once = source_view(row)
+    assert once["LastSyncAt"] == "2026-12-14T18:30:05"
+    # view на входе (дата — уже строка): возвращается без изменений
+    assert source_view(once) == once
+    # без синхронизации
+    row["LastSyncAt"] = None
+    assert source_view(row)["LastSyncAt"] is None

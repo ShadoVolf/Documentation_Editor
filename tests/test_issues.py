@@ -223,6 +223,33 @@ class TestIssuesApi:
         assert payload["issues"][0]["date"] == "2026-12-05T10:00:00Z"
         assert payload["issues"][1]["date"] == "2026-12-03T18:30:00Z"
 
+    def test_list_after_sync_source_view_not_reapplied(self, client, program_id):
+        """Источник с датой синхронизации: ответ API не рвётся с 500.
+
+        Воспроизводит ошибку пользователя: list_sources() уже возвращает
+        view (LastSyncAt — ISO-строка), а ответ вызывал source_view()
+        повторно и падал с AttributeError (str.isoformat) сразу после
+        первой синхронизации источника. До синхронизации LastSyncAt
+        равен None и двойной view случайно проходил.
+        """
+        from datetime import datetime
+
+        source_id = add_source(program_id)
+        app_db.execute(
+            "UPDATE `program_repo` SET `LastSyncAt` = NOW(), "
+            "`LastCommitSha` = :sha WHERE `ID` = :id",
+            sha="abc123def", id=source_id,
+        )
+        response = client.get(f"/api/programs/{program_id}/issues")
+        assert response.status_code == 200
+        payload = response.json()
+        assert payload["source"]["LastCommitSha"] == "abc123def"
+        assert isinstance(payload["source"]["LastSyncAt"], str)
+        datetime.fromisoformat(payload["source"]["LastSyncAt"])
+        datetime.fromisoformat(payload["sources"][0]["LastSyncAt"])
+        numbers = [item["number"] for item in payload["issues"]]
+        assert numbers == [12, 11]
+
     def test_state_filter_open_closed(self, client, program_id):
         add_source(program_id)
         open_only = client.get(

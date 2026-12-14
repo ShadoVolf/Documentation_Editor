@@ -167,6 +167,28 @@ class TestPublishInfo:
         assert payload["remote"] is None       # файла ещё нет
         assert payload["token"] is False       # токен не введён — интерфейс предупредит
 
+    def test_info_after_sync_source_view_not_reapplied(self, client, program_id, repo):
+        """Источник с датой синхронизации: publish-info не рвётся с 500.
+
+        Тот же двойной source_view(), что и в issues/releases: после
+        первой синхронизации источника диалог публикации падал с
+        AttributeError (str.isoformat) на LastSyncAt.
+        """
+        from datetime import datetime
+
+        source_id = add_source(program_id)
+        app_db.execute(
+            "UPDATE `program_repo` SET `LastSyncAt` = NOW() WHERE `ID` = :id",
+            id=source_id,
+        )
+        doc_id = add_doc(program_id, "overview", "Обзор системы", CONTENT)
+        response = client.get(f"/api/docs/{doc_id}/publish-info")
+        assert response.status_code == 200
+        payload = response.json()
+        assert payload["sources"][0]["ID"] == source_id
+        assert isinstance(payload["sources"][0]["LastSyncAt"], str)
+        datetime.fromisoformat(payload["sources"][0]["LastSyncAt"])
+
     def test_remote_and_same_after_publish(self, client, program_id, repo):
         add_source(program_id)
         doc_id = add_doc(program_id, "overview", "Обзор системы", CONTENT)

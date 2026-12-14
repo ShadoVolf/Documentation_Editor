@@ -121,6 +121,27 @@ def program_id(prepared_schema):
 
 
 class TestReleasesApi:
+    def test_list_after_sync_source_view_not_reapplied(self, client, program_id):
+        """Источник с датой синхронизации: ответ API не рвётся с 500.
+
+        Тот же двойной source_view(), что и в issues: после первой
+        синхронизации GET /api/programs/{id}/releases падал с
+        AttributeError (str.isoformat) на LastSyncAt.
+        """
+        from datetime import datetime
+
+        source_id = add_source(program_id)
+        app_db.execute(
+            "UPDATE `program_repo` SET `LastSyncAt` = NOW() WHERE `ID` = :id",
+            id=source_id,
+        )
+        response = client.get(f"/api/programs/{program_id}/releases")
+        assert response.status_code == 200
+        payload = response.json()
+        assert isinstance(payload["source"]["LastSyncAt"], str)
+        datetime.fromisoformat(payload["source"]["LastSyncAt"])
+        datetime.fromisoformat(payload["sources"][0]["LastSyncAt"])
+
     def test_list_and_known(self, client, program_id):
         add_source(program_id)
         response = client.get(f"/api/programs/{program_id}/releases")

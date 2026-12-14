@@ -39,10 +39,6 @@ def _doc_or_404(doc_id: int) -> dict:
     return doc
 
 
-def _source_view(row: dict) -> dict:
-    return sources_service.source_view(row)
-
-
 def _branch_for_sources(sources: list[dict], repo_full: str) -> str:
     for source in sources:
         if f"{source['Owner']}/{source['Repo']}" == repo_full:
@@ -86,7 +82,10 @@ def publish_info(doc_id: int, gh: GitHubClient, token_set: bool) -> dict:
         "doc": {"ID": doc["ID"], "Title": doc["Title"], "Slug": doc["Slug"],
                 "SourceRepo": doc.get("SourceRepo"), "SourcePath": doc.get("SourcePath"),
                 "SourceSha": doc.get("SourceSha")},
-        "sources": [_source_view(source) for source in sources],
+        # list_sources() уже возвращает view: повторный source_view()
+        # падал с AttributeError на ISO-строке LastSyncAt (после первой
+        # синхронизации источника).
+        "sources": sources,
         "default": {
             "path": default_path,
             "branch": branch,

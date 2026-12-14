@@ -118,8 +118,16 @@ def validate_source_fields(
 
 
 def source_view(row: dict) -> dict:
-    """Источник для ответа API: без служебных полей, дата — ISO-строкой."""
+    """Источник для ответа API: без служебных полей, дата — ISO-строкой.
+
+    `LastSyncAt` из БД приходит datetime (DATETIME через SQLAlchemy);
+    принимается и готовый view, у которого дата уже ISO-строка — она
+    возвращается без изменений (защита от повторного применения view,
+    которое раньше рвалось с AttributeError на str).
+    """
     synced = row.get("LastSyncAt")
+    if synced is not None and not isinstance(synced, str):
+        synced = synced.isoformat()
     return {
         "ID": row["ID"],
         "ProgramID": row["ProgramID"],
@@ -130,7 +138,7 @@ def source_view(row: dict) -> dict:
         "Path": row["Path"],
         "Include": row["Include"],
         "LastCommitSha": row.get("LastCommitSha"),
-        "LastSyncAt": synced.isoformat() if synced is not None else None,
+        "LastSyncAt": synced,
     }
 
 

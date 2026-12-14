@@ -67,9 +67,12 @@ def list_releases(program_id: int, request: Request, source_id: int | None = Non
             "published_at": release["published_at"],
             "entries": entries,
         })
+    # list_sources() уже возвращает view (LastSyncAt — ISO-строка):
+    # повторный source_view() над ним падал с AttributeError, как только
+    # у источника появлялась дата синхронизации.
     return {
-        "source": sources_service.source_view(source),
-        "sources": [sources_service.source_view(item) for item in sources],
+        "source": source,
+        "sources": sources,
         "releases": view,
     }
 

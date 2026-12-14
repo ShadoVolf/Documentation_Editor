@@ -112,6 +112,7 @@ pyinstaller build/DocumentationEditor.spec --noconfirm
 - [docs/e2e-checklist.md](docs/e2e-checklist.md) — чек-лист сквозной проверки сценариев (шаг 7.2).
 - [docs/acceptance-v1.md](docs/acceptance-v1.md) — чек-лист приёмки версии 1.0 (приложение A плана).
 - [docs/architecture.md](docs/architecture.md) — архитектура приложения и принятые решения.
+- [docs/db-schema.md](docs/db-schema.md) — полная схема базы данных: все 9 таблиц с полями и назначением, связи, индексы; ER-диаграмма — [docs/db-schema-er.png](docs/db-schema-er.png).
 - [docs/plan-progress.md](docs/plan-progress.md) — статус шагов плана.
 
 ## Безопасность локального сервера

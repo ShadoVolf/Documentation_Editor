@@ -317,6 +317,48 @@ class TestParams:
         assert client._client.headers["authorization"] == "Bearer t"
         client.close()
 
+    def test_client_for_verify_ssl_true_by_default(self):
+        """По умолчанию проверка SSL-сертификата включена."""
+        from app.config import Config
+
+        client = client_for(Config(github_token="t"))
+        assert client.verify_ssl is True
+        client.close()
+
+    def test_client_for_verify_ssl_disabled_by_config(self):
+        """github.verify_ssl = false — клиент не проверяет сертификат.
+
+        Режим для сетей с подменённым сертификатом (корпоративный прокси,
+        антивирус): без него соединение падает с CERTIFICATE_VERIFY_FAILED.
+        """
+        from app.config import Config
+
+        cfg = Config(github_token="t", github_verify_ssl=False)
+        assert cfg.github_verify_ssl is False
+        client = client_for(cfg)
+        assert client.verify_ssl is False
+        # проверка дошла и до httpx: контекст сертификатов не требует его
+        import ssl as _ssl
+        assert client._client._transport._pool._ssl_context.verify_mode == _ssl.CERT_NONE
+        client.close()
+
+    def test_ssl_error_hint_mentions_verify_ssl(self, fake):
+        """Ошибка сертификата подсказывает отключение github.verify_ssl."""
+        fake.on(
+            "GET", "/repos/example/docs/contents/README.md",
+            httpx.ConnectError(
+                "[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: "
+                "unable to get local issuer certificate (_ssl.c:1147)"
+            ),
+        )
+        with fake.client(sleeper=lambda _seconds: None) as client:
+            with pytest.raises(GitHubError) as exc_info:
+                client.get_file("example", "docs", "README.md", "main")
+        message = str(exc_info.value)
+        assert "Не удалось соединиться" in message
+        assert "CERTIFICATE_VERIFY_FAILED" in message
+        assert "github.verify_ssl = false" in message
+
 
 class TestRemainingBranches:
     def test_rate_limit_reset_in_past_waits_one_second(self, fake):

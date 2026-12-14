@@ -10,6 +10,10 @@
 // хранится в config.ini ([github] token) и не возвращается ответами
 // API. Пустое поле при сохранении означает «оставить прежний токен».
 //
+// Проверка SSL-сертификата GitHub ([github] verify_ssl): включена по
+// умолчанию; снимается галочкой в сетях с подменённым сертификатом
+// (прокси, антивирус), где соединение падает с CERTIFICATE_VERIFY_FAILED.
+//
 // Вход по паролю (шаг 9.1): включается здесь, когда в базе есть
 // пользователь (иначе сервер отвечает 409). Общий сервер в локальной
 // сети: адрес 0.0.0.0 и вход по паролю; адрес и порт сервера
@@ -30,6 +34,7 @@ export function openSettings() {
     class: "editor-input", type: "password", placeholder: "токен не задан",
     autocomplete: "off",
   });
+  const sslCheckbox = el("input", { type: "checkbox", id: "settings-github-ssl" });
   const authCheckbox = el("input", { type: "checkbox", id: "settings-auth" });
   const hoursInput = el("input", {
     class: "editor-input", type: "number", min: "1", max: String(SESSION_HOURS_MAX),
@@ -75,6 +80,20 @@ export function openSettings() {
       el("label", {}, [
         el("span", { text: "Токен доступа (для приватных репозиториев)" }),
         tokenInput,
+      ]),
+    ]),
+    el("div", { class: "radio-group" }, [
+      el("label", {}, [
+        sslCheckbox,
+        el("span", {}, [
+          "Проверять SSL-сертификат сервера GitHub",
+          el("span", {
+            class: "radio-group__hint",
+            text: " — снимите галочку, если соединение падает с ошибкой "
+              + "CERTIFICATE_VERIFY_FAILED (сеть или антивирус подменяет "
+              + "сертификат); применяется сразу после сохранения",
+          }),
+        ]),
       ]),
     ]),
     el("p", {
@@ -136,10 +155,11 @@ export function openSettings() {
     confirmRadio.checked = mode === "confirm";
     autoRadio.checked = mode === "auto";
     // Токен скрыт на сервере: «***» означает, что он задан; значение
-    // в поле не подставляется, чтобы не выносить секрет в страницу.
+    // в поле не подставляется, чтобы не вынести секрет в страницу.
     tokenInput.placeholder = settings["github.token"]
       ? "токен задан (введите новый, чтобы заменить)"
       : "токен не задан";
+    sslCheckbox.checked = settings["github.verify_ssl"] !== false;
     authCheckbox.checked = settings["auth.enabled"] === true;
     hoursInput.value = settings["auth.session_hours"] ?? "";
     hostInput.value = settings["server.host"] || "";
@@ -152,6 +172,7 @@ export function openSettings() {
     const updates = { "changes.mode": mode };
     const token = tokenInput.value.trim();
     if (token) updates["github.token"] = token;
+    updates["github.verify_ssl"] = sslCheckbox.checked;
 
     const hours = Number.parseInt(hoursInput.value, 10);
     if (!Number.isInteger(hours) || hours < 1 || hours > SESSION_HOURS_MAX) {

@@ -86,6 +86,7 @@ name = А. Автор
 token = ghp_example
 api_base = https://api.github.example
 request_timeout = 30
+verify_ssl = false
 
 [changes]
 mode = auto
@@ -110,9 +111,24 @@ max_image_mb = 8
     assert cfg.user_name == "А. Автор"
     assert cfg.github_token == "ghp_example"
     assert cfg.github_request_timeout == 30
+    assert cfg.github_verify_ssl is False
     assert cfg.changes_mode == "auto"
     assert cfg.changes_max_text_length == 500
     assert cfg.limits_max_image_mb == 8
+
+
+def test_github_verify_ssl_default_is_on(tmp_path: Path):
+    """По умолчанию проверка SSL включена; неверное значение — ошибка."""
+    path = _write_config(tmp_path, "[github]\nverify_ssl = да\n")
+    cfg, _created = load_config(path)
+    assert cfg.github_verify_ssl is True
+
+    bad_dir = tmp_path / "bad"
+    bad_dir.mkdir()
+    bad = _write_config(bad_dir, "[github]\nverify_ssl = включена\n")
+    with pytest.raises(ConfigError) as exc_info:
+        load_config(bad)
+    assert "github.verify_ssl" in str(exc_info.value)
 
 
 @pytest.mark.parametrize(

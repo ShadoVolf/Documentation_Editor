@@ -28,6 +28,9 @@ GitHub хранятся только в этом файле и никогда н
     token =
     api_base = https://api.github.com
     request_timeout = 20      # секунды
+    verify_ssl = true         # проверка SSL-сертификата; false — если сеть подменяет
+                              # сертификат (прокси, антивирус) и соединение падает
+                              # с ошибкой CERTIFICATE_VERIFY_FAILED
 
     [changes]
     mode = confirm            # confirm — с подтверждением, auto — блок изменений сразу
@@ -87,6 +90,10 @@ class Config:
     github_token: str = ""
     github_api_base: str = "https://api.github.com"
     github_request_timeout: int = 20
+    # Проверка SSL-сертификата сервера GitHub. Отключается (false) в сетях
+    # с подменённым сертификатом (корпоративный прокси, антивирус) — иначе
+    # соединение падает с CERTIFICATE_VERIFY_FAILED. По умолчанию включена.
+    github_verify_ssl: bool = True
 
     # [changes]
     changes_mode: str = "confirm"
@@ -248,6 +255,7 @@ def _field_to_param() -> dict[str, tuple[str, str]]:
         "github_token": ("github", "token"),
         "github_api_base": ("github", "api_base"),
         "github_request_timeout": ("github", "request_timeout"),
+        "github_verify_ssl": ("github", "verify_ssl"),
         "changes_mode": ("changes", "mode"),
         "changes_max_text_length": ("changes", "max_text_length"),
         "limits_max_image_mb": ("limits", "max_image_mb"),

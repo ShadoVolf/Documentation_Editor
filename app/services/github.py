@@ -97,15 +97,23 @@ class GitHubClient:
         token: str = "",
         api_base: str = "https://api.github.com",
         timeout: float = 20.0,
+        verify_ssl: bool = True,
         transport: httpx.BaseTransport | None = None,
         sleeper=None,
         now=None,
     ):
         self._token = (token or "").strip()
+        # Настройка видна снаружи (тесты и диагностика): True — проверка
+        # SSL-сертификата сервера включена, False — отключена.
+        self.verify_ssl = verify_ssl
         base = (api_base or "https://api.github.com").rstrip("/")
         self._client = httpx.Client(
             base_url=base,
             timeout=timeout,
+            # verify=False отключает проверку SSL-сертификата сервера —
+            # настройка github.verify_ssl = false из config.ini для сетей
+            # с подменённым сертификатом (корпоративный прокси, антивирус).
+            verify=verify_ssl,
             transport=transport,
             headers=self._headers(),
         )
@@ -146,9 +154,16 @@ class GitHubClient:
             except httpx.TransportError as exc:  # сеть и тайм-ауты — повтор
                 network_tries += 1
                 if network_tries >= MAX_RETRIES:
+                    hint = ""
+                    if "CERTIFICATE_VERIFY_FAILED" in str(exc):
+                        hint = (
+                            " Возможно, сеть подменяет SSL-сертификат "
+                            "(прокси, антивирус): отключите проверку "
+                            "параметром github.verify_ssl = false в config.ini."
+                        )
                     raise GitHubError(
                         f"Не удалось соединиться с GitHub: {exc}. "
-                        "Проверьте подключение к сети.",
+                        f"Проверьте подключение к сети.{hint}",
                         status=502,
                     ) from exc
                 self._sleep(NETWORK_RETRY_DELAY * network_tries)
@@ -374,11 +389,12 @@ _MAX_TREE_DEPTH = 10
 
 
 def client_for(cfg) -> GitHubClient:
-    """Клиент с настройками приложения (токен, адрес, тайм-аут)."""
+    """Клиент с настройками приложения (токен, адрес, тайм-аут, SSL)."""
     return GitHubClient(
         token=cfg.github_token,
         api_base=cfg.github_api_base,
         timeout=cfg.github_request_timeout,
+        verify_ssl=cfg.github_verify_ssl,
     )
 
 

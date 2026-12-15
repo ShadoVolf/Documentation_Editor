@@ -878,6 +878,10 @@ button.btn--danger { border-color: var(--danger); color: var(--danger); }
 .users-form { margin-top: 8px; }
 .users-form__buttons { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 
+/* Атрибут hidden обязан работать и там, где класс задаёт display (flex/grid):
+   скрытые переключателями блоки настроек, кнопки, строки состояния. */
+[hidden] { display: none !important; }
+
 /* Диалог «Поиск…» (шаг 10.1): результаты с фрагментами. */
 .search-box {
   width: 100%;

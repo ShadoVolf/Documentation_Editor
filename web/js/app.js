@@ -472,6 +472,8 @@ elements.historyButton.addEventListener("click", () => {
   if (!state.card) return;
   openHistory({
     card: state.card,
+    // Восстановление ревизии меняет статью: право редактирования (шаг 11.1).
+    canRestore: state.admin,
     onRestored: async () => {
       await loadTree();
       await openDoc(state.card.ID, { silent: true });
@@ -560,6 +562,15 @@ function applySession(me) {
   // администратору. В локальном режиме (вход выключен) они открыты всем.
   elements.settingsButton.hidden = !state.admin;
   elements.usersButton.hidden = !state.admin;
+  // Права ролей (шаг 11.1): чтение — любая роль, редактирование —
+  // администратор. Кнопки, изменяющие документацию, скрываются; сервер
+  // повторно проверяет права в каждом запросе.
+  elements.editButton.hidden = !state.admin;
+  elements.moveButton.hidden = !state.admin;
+  elements.newButton.hidden = !state.admin;
+  elements.sourcesButton.hidden = !state.admin;
+  elements.publishButton.hidden = !state.admin;
+  elements.changesButton.hidden = !state.admin;
   return true;
 }
 

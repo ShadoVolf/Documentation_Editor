@@ -42,6 +42,14 @@ GitHub хранятся только в этом файле и никогда н
     [auth]
     enabled = false           # вход по паролю (шаг 9.1): обязателен для общего сервера
     session_hours = 12        # срок действия сеанса после входа
+    source = local            # local — пользователи приложения (app_user);
+                              # db — общая таблица «Пользователи» базы данных,
+                              # как в RoketBot: администратор — роль «Администратор»,
+                              # остальные роли — только чтение
+    users_table = пользователи  # таблица пользователей БД для source = db
+                                # (если её нет, пробуется users)
+    roles_table = users_roles_id  # справочник ролей: id роли → имя
+    admin_role = Администратор  # роль с правом редактирования и настройки
 """
 from __future__ import annotations
 
@@ -105,6 +113,13 @@ class Config:
     # [auth] — вход по паролю (шаг 9.1)
     auth_enabled: bool = False
     auth_session_hours: int = 12
+    # Источник учётных данных: local — таблица приложения app_user
+    # (пользователи создаются в настройках), db — общая таблица
+    # «Пользователи» базы данных (как в RoketBot).
+    auth_source: str = "local"
+    auth_users_table: str = "пользователи"
+    auth_roles_table: str = "users_roles_id"
+    auth_admin_role: str = "Администратор"
 
     # где лежит файл, из которого прочитана конфигурация
     source_path: Path | None = field(default=None, repr=False)
@@ -261,6 +276,10 @@ def _field_to_param() -> dict[str, tuple[str, str]]:
         "limits_max_image_mb": ("limits", "max_image_mb"),
         "auth_enabled": ("auth", "enabled"),
         "auth_session_hours": ("auth", "session_hours"),
+        "auth_source": ("auth", "source"),
+        "auth_users_table": ("auth", "users_table"),
+        "auth_roles_table": ("auth", "roles_table"),
+        "auth_admin_role": ("auth", "admin_role"),
     }
 
 
@@ -305,6 +324,18 @@ def validate_config(cfg: Config) -> None:
     _check_int_range("changes.max_text_length", cfg.changes_max_text_length, 1, 65535)
     _check_int_range("limits.max_image_mb", cfg.limits_max_image_mb, 1, 1024)
     _check_int_range("auth.session_hours", cfg.auth_session_hours, 1, 24 * 30)
+    if cfg.auth_source not in ("local", "db"):
+        raise ConfigError(
+            "Параметр auth.source: допустимы значения local (пользователи "
+            f"приложения) или db (таблица «Пользователи» базы), получено {cfg.auth_source!r}"
+        )
+    for key, value in (
+        ("auth.users_table", cfg.auth_users_table),
+        ("auth.roles_table", cfg.auth_roles_table),
+        ("auth.admin_role", cfg.auth_admin_role),
+    ):
+        if not str(value).strip():
+            raise ConfigError(f"Параметр {key}: имя не может быть пустым")
     if not cfg.server_host:
         raise ConfigError("Параметр server.host: адрес не может быть пустым")
     if not cfg.db_host:

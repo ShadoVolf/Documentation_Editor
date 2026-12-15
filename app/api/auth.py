@@ -8,7 +8,9 @@
     * POST /api/auth/logout — выход: сеанс удаляется из базы;
     * POST /api/auth/setup  — первый администратор, только пока в базе
       нет ни одного пользователя;
-    * GET/POST /api/users, PUT/DELETE /api/users/{id} — только администратору.
+    * GET/POST /api/users, PUT/DELETE /api/users/{id} — только администратору;
+    * GET /api/auth/db-check — готовность входа через общую таблицу
+      «Пользователи» базы данных (шаг 11.1), только администратору.
 
 Особенности:
     * cookie сеанса ставится без ``Secure``: общий сервер в локальной сети
@@ -154,7 +156,8 @@ def local_admin_view(cfg) -> dict:
 # ----------------------------------------------------------------------
 @router.get("/me")
 def me(request: Request):
-    """Требуется ли вход и кто вошёл (проверка сеанса — в middleware)."""
+    """Требуется ли вход, кто вошёл и источник учётных данных (проверка
+    сеанса — в middleware)."""
     cfg = request.app.state.config
     user = _view(current_user(request))
     setup = False
@@ -171,14 +174,54 @@ def me(request: Request):
                 "database": "недоступна",
                 "detail": str(exc),
             }
+        if setup and cfg.auth_source == auth_service.AUTH_SOURCE_DB:
+            # Пользователей приложения нет, но источник — общая таблица
+            # «Пользователи»: форма создания администратора нужна только
+            # когда таблица не найдена и запасной локальный вход — единственный.
+            from app.services import db_auth
+
+            try:
+                probe = db_auth.status(
+                    cfg.auth_users_table, cfg.auth_roles_table, cfg.auth_admin_role
+                )
+                setup = not probe["ok"]
+            except DatabaseError:
+                setup = True
     if user is None and not cfg.auth_enabled:
         user = local_admin_view(cfg)
     return {
         "required": cfg.auth_enabled,
         "user": user,
         "setup": setup,
+        "source": cfg.auth_source,
         "database": "ок",
     }
+
+
+@router.get("/db-check")
+def db_check(request: Request, users_table: str = "", roles_table: str = "", admin_role: str = ""):
+    """Готовность входа через общую таблицу «Пользователи» (шаг 11.1).
+
+    Показывает, найдена ли таблица и колонки логина/пароля/роли, сколько
+    в ней пользователей и администраторов. Используется настройками:
+    кнопка «Проверить таблицу» рядом с выбором источника входа. Параметры
+    запроса подставляют значения из формы ещё до сохранения настроек;
+    без параметров берутся значения из config.ini.
+    """
+    denied = admin_required(request)
+    if denied is not None:
+        return denied
+    from app.services import db_auth
+
+    cfg = request.app.state.config
+    try:
+        return db_auth.status(
+            users_table.strip() or cfg.auth_users_table,
+            roles_table.strip() or cfg.auth_roles_table,
+            admin_role.strip() or cfg.auth_admin_role,
+        )
+    except DatabaseError as exc:
+        return _error(503, f"База данных недоступна: {exc}")
 
 
 def _client_key(request: Request) -> str:
@@ -219,7 +262,12 @@ def _database_unavailable(exc: DatabaseError) -> JSONResponse:
 
 @router.post("/login")
 def login(payload: LoginPayload, request: Request):
-    """Вход по логину и паролю."""
+    """Вход по логину и паролю.
+
+    Учётные данные берутся из источника ``auth.source`` (config.ini):
+    таблица приложения app_user или общая таблица «Пользователи» базы
+    данных, как в RoketBot (шаг 11.1).
+    """
     key = _client_key(request)
     wait = auth_service.LOGIN_THROTTLE.blocked_for(key)
     if wait:
@@ -231,10 +279,21 @@ def login(payload: LoginPayload, request: Request):
             },
             headers={"Retry-After": str(wait)},
         )
+    cfg = request.app.state.config
     try:
-        user = auth_service.authenticate(payload.Login, payload.Password)
+        user = auth_service.authenticate(
+            payload.Login,
+            payload.Password,
+            cfg.auth_source,
+            users_table=cfg.auth_users_table,
+            roles_table=cfg.auth_roles_table,
+            admin_role=cfg.auth_admin_role,
+        )
     except DatabaseError as exc:
         return _database_unavailable(exc)
+    except AuthError as exc:
+        # Синхронизация пользователя из общей таблицы отклонила логин.
+        return auth_error_response(exc)
     if user is None:
         auth_service.LOGIN_THROTTLE.record_failure(key)
         return _error(401, "Неверный логин или пароль.")
@@ -297,6 +356,7 @@ def list_users(request: Request):
     return {
         "users": auth_service.list_users(),
         "auth_enabled": request.app.state.config.auth_enabled,
+        "auth_source": request.app.state.config.auth_source,
     }
 
 

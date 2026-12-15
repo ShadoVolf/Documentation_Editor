@@ -1,14 +1,18 @@
-"""Вход по паролю, сеансы и пользователи (шаг 9.1).
+"""Вход по паролю, сеансы и пользователи (шаги 9.1 и 11.1).
 
-В базе не хранится ни пароль, ни токен сеанса в открытом виде:
+Источники учётных данных (``auth.source`` в config.ini):
 
-    * пароль — хеш scrypt со случайной солью; алгоритм, параметры и соль
-      записаны в той же строке (``scrypt$N$r$p$соль$хеш``), поэтому
-      параметры можно менять без миграции старых строк; если в сборке
-      Python нет scrypt (OpenSSL собран без него) — PBKDF2-HMAC-SHA256
-      с 600 000 итераций (``pbkdf2$итерации$соль$хеш``);
-    * токен сеанса — 32 случайных байта (``secrets``); в cookie браузера
-      лежит сам токен, в базе — только его SHA-256 и срок действия.
+    * ``local`` — таблица приложения app_user: пароли — хеш scrypt со
+      случайной солью (алгоритм, параметры и соль записаны в той же строке:
+      ``scrypt$N$r$p$соль$хеш``); если в сборке Python нет scrypt (OpenSSL
+      собран без него) — PBKDF2-HMAC-SHA256 с 600 000 итераций;
+    * ``db`` — общая таблица «Пользователи» базы данных, как в RoketBot
+      (app/services/db_auth.py): пароль проверяется там, роль «Администратор»
+      даёт право редактирования, остальные роли — только чтение. Вошедшие
+      синхронизируются в app_user без пароля (маркер external-db).
+
+Токен сеанса — 32 случайных байта (``secrets``); в cookie браузера
+лежит сам токен, в базе — только его SHA-256 и срок действия.
 
 Ограничение входа: не более ``LOGIN_MAX_FAILURES`` неудачных попыток
 с одного адреса за ``LOGIN_WINDOW_SECONDS`` секунд, затем ответ 429 до
@@ -18,7 +22,8 @@
 Проверка «последний администратор» и изменение пользователя выполняются
 в одной транзакции с блокировкой строк (``SELECT … FOR UPDATE``), чтобы
 два одновременных понижения не оставили базу без администратора.
-"""
+Права вошедших (шаг 11.1): чтение — любая роль, редактирование —
+только администратор (проверка в app/server.py)."""
 from __future__ import annotations
 
 import base64
@@ -35,6 +40,14 @@ from app.db import DatabaseError, _extract_code, execute, fetchall, fetchone, tr
 ROLE_ADMIN = "admin"
 ROLE_EDITOR = "editor"
 ROLES = (ROLE_ADMIN, ROLE_EDITOR)
+
+# Роли для чтения любой (шаг 11.1): редактирование документации, настройки
+# и пользователи — только у ROLE_ADMIN. Роль editor — «только чтение».
+ROLE_TITLES = {ROLE_ADMIN: "администратор", ROLE_EDITOR: "наблюдатель (только чтение)"}
+
+# Источники учётных данных (config.ini, auth.source).
+AUTH_SOURCE_LOCAL = "local"   # таблица приложения app_user
+AUTH_SOURCE_DB = "db"         # общая таблица «Пользователи» БД (как в RoketBot)
 
 # Имя cookie сеанса (HttpOnly, SameSite=Strict — ставит app/api/auth.py).
 COOKIE_NAME = "de_session"
@@ -185,7 +198,7 @@ def validate_name(name: str) -> str:
 
 def validate_role(role: str) -> str:
     if role not in ROLES:
-        raise AuthError("Роль: admin (администратор) или editor (редактор).")
+        raise AuthError("Роль: admin (администратор) или editor (только чтение).")
     return role
 
 
@@ -333,10 +346,61 @@ def create_user(
 # время ответа не выдавало, существует ли логин.
 _DUMMY_HASH = hash_password("заведомо-неверный-пароль-для-выравнивания-времени")
 
+# Маркер в app_user.PasswordHash для пользователей, вошедших по общей
+# таблице «Пользователи» БД (auth.source = db). Формат не совпадает ни
+# с одной схемой verify_password, поэтому локальная проверка пароля
+# таких пользователей всегда неудачна: пароль остаётся только в общей базе.
+EXTERNAL_DB_HASH = "external-db"
 
-def authenticate(login: str, password: str) -> dict | None:
-    """Пользователь, если логин и пароль верны; иначе None."""
-    row = find_user_by_login((login or "").strip())
+
+def authenticate(
+    login: str,
+    password: str,
+    source: str = AUTH_SOURCE_LOCAL,
+    *,
+    users_table: str = "пользователи",
+    roles_table: str = "users_roles_id",
+    admin_role: str = "Администратор",
+) -> dict | None:
+    """Пользователь, если логин и пароль верны; иначе None.
+
+    ``source`` — источник учётных данных из config.ini (``auth.source``):
+
+        * ``local`` — таблица приложения app_user (пароль по хешу);
+        * ``db`` — общая таблица «Пользователи» базы данных, как в RoketBot
+          (app/services/db_auth.py). Пользователь при первом входе
+          синхронизируется в app_user: там хранятся сеансы, имя и роль.
+          Если таблицы «Пользователи» нет (нет и колонок логина/пароля) —
+          проверка выполняется локально, чтобы запасной вход всегда
+          работал. Пользователь, найденный в общей таблице с неверным
+          паролем, локальную проверку не проходит.
+
+    Роль решает, что разрешено вошедшему: «Администратор» (или роль admin)
+    — редактирование и настройки, любая другая роль — только чтение.
+    """
+    login = (login or "").strip()
+    if source == AUTH_SOURCE_DB:
+        from app.services import db_auth
+
+        try:
+            result = db_auth.authenticate(login, password, users_table, roles_table, admin_role)
+        except (db_auth.DbAuthUnavailable, DatabaseError) as exc:
+            # Схемы авторизации в БД нет — запасной вход по app_user.
+            # При недоступной базе DatabaseError передаётся выше: вход
+            # и так невозможен, а сервер ответит 503.
+            if isinstance(exc, DatabaseError):
+                raise
+            result = {"ok": False, "found": False}
+        if result["ok"]:
+            return sync_external_user(result)
+        if result.get("found"):
+            return None  # логин есть в общей таблице, пароль неверный
+    return authenticate_local(login, password)
+
+
+def authenticate_local(login: str, password: str) -> dict | None:
+    """Вход по таблице приложения app_user (режим auth.source = local)."""
+    row = find_user_by_login(login)
     if row is None:
         verify_password(password or "не-пароль", _DUMMY_HASH)
         return None
@@ -345,12 +409,66 @@ def authenticate(login: str, password: str) -> dict | None:
     return row
 
 
+def sync_external_user(info: dict) -> dict | None:
+    """Синхронизировать пользователя из общей таблицы «Пользователи».
+
+    В app_user хранится копия логина, имени и роли (без пароля — вместо
+    него маркер ``external-db``): сеансы и внешние ключи привязаны к этой
+    строке. Роль и имя обновляются при каждом входе, поэтому смена роли
+    в общей таблице действует со следующего входа. Логин общей таблицы
+    может содержать любые символы (кириллицу в том числе, как в RoketBot):
+    ограничение на латиницу действует только на пользователей, создаваемых
+    в редакторе (validate_login в create_user).
+    """
+    login = (str(info.get("Login") or "")).strip()[:64]
+    if not login:
+        raise AuthError("Логин из общей таблицы «Пользователи» пуст.")
+    row = find_user_by_login(login)
+    if row is None:
+        try:
+            result = execute(
+                "INSERT INTO `app_user` (`Login`, `PasswordHash`, `Name`, `Role`) "
+                "VALUES (:login, :hash, :name, :role)",
+                login=login,
+                hash=EXTERNAL_DB_HASH,
+                name=info.get("Name") or login,
+                role=info.get("Role") or ROLE_EDITOR,
+            )
+            return get_user(int(result.lastrowid))
+        except DatabaseError as exc:
+            if _is_duplicate_login(exc):
+                row = find_user_by_login(login)
+            else:
+                raise
+    if row is not None:
+        name = info.get("Name") or row["Name"] or login
+        role = info.get("Role") or row["Role"]
+        if name != row["Name"] or role != row["Role"]:
+            execute(
+                "UPDATE `app_user` SET `Name` = :name, `Role` = :role WHERE `ID` = :id",
+                name=name, role=role, id=row["ID"],
+            )
+            return get_user(row["ID"])
+        return row
+    return None
+
+
 def set_password(user_id: int, password: str) -> dict:
-    """Задать новый пароль и завершить все сеансы пользователя."""
+    """Задать новый пароль и завершить все сеансы пользователя.
+
+    Пароль пользователя, вошедшего по общей таблице «Пользователи» БД
+    (маркер ``external-db``), меняется в той базе — здесь его менять нельзя.
+    """
     validate_password(password)
     row = get_user(user_id)
     if row is None:
         raise AuthError("Пользователь не найден.", status=404)
+    if row["PasswordHash"] == EXTERNAL_DB_HASH:
+        raise AuthError(
+            "Пароль этого пользователя хранится в общей таблице "
+            "«Пользователи» базы данных — измените его там.",
+            status=409,
+        )
     execute(
         "UPDATE `app_user` SET `PasswordHash` = :hash WHERE `ID` = :id",
         hash=hash_password(password),
@@ -491,8 +609,11 @@ def delete_user_sessions(user_id: int) -> int:
 
 
 __all__ = [
+    "AUTH_SOURCE_DB",
+    "AUTH_SOURCE_LOCAL",
     "AuthError",
     "COOKIE_NAME",
+    "EXTERNAL_DB_HASH",
     "LOGIN_MAX_FAILURES",
     "LOGIN_THROTTLE",
     "LOGIN_WINDOW_SECONDS",
@@ -500,9 +621,11 @@ __all__ = [
     "PASSWORD_MIN_LENGTH",
     "ROLE_ADMIN",
     "ROLE_EDITOR",
+    "ROLE_TITLES",
     "ROLES",
     "admin_count",
     "authenticate",
+    "authenticate_local",
     "create_session",
     "create_user",
     "delete_session",
@@ -515,6 +638,7 @@ __all__ = [
     "new_session_token",
     "resolve_session",
     "set_password",
+    "sync_external_user",
     "token_hash",
     "update_user",
     "user_count",

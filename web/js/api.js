@@ -133,7 +133,7 @@ export const api = {
   setupCheck: (payload) => request("POST", "/api/setup/check", { body: payload }),
   setupSave: (payload) => request("POST", "/api/setup/save", { body: payload }),
 
-  // Вход по паролю и пользователи (шаг 9.1).
+  // Вход по паролю и пользователи (шаги 9.1 и 11.1).
   me: () => request("GET", "/api/auth/me"),
   login: (login, password) =>
     request("POST", "/api/auth/login", { body: { Login: login, Password: password } }),
@@ -143,6 +143,9 @@ export const api = {
   addUser: (payload) => request("POST", "/api/users", { body: payload }),
   updateUser: (userId, payload) => request("PUT", `/api/users/${userId}`, { body: payload }),
   deleteUser: (userId) => request("DELETE", `/api/users/${userId}`),
+  // Готовность общей таблицы «Пользователи» (auth.source = db); параметры —
+  // значения из формы настроек ещё до сохранения.
+  dbCheck: (params) => request("GET", "/api/auth/db-check", { params }),
 
   // Источники документации и импорт из GitHub (шаги 5.1–5.5).
   programSources: (programId) =>

@@ -680,11 +680,16 @@ class TestAuthUi:
         output = run_node_function(
             app_js, "applySession",
             'const state = { user: null, admin: true };\n'
-            'const elements = { currentUser: {}, logoutButton: {}, settingsButton: {}, usersButton: {} };\n'
+            'const elements = { currentUser: {}, logoutButton: {}, settingsButton: {}, usersButton: {},'
+            ' editButton: {}, moveButton: {}, newButton: {}, sourcesButton: {},'
+            ' publishButton: {}, changesButton: {} };\n'
             'const moves = [];\n'
             'const location = { hash: "#program=1", replace: (url) => moves.push(url) };\n'
             'const snap = () => ({ admin: state.admin, settings: elements.settingsButton.hidden,'
             ' users: elements.usersButton.hidden, logout: elements.logoutButton.hidden,'
+            ' edit: elements.editButton.hidden, move: elements.moveButton.hidden,'
+            ' newDoc: elements.newButton.hidden, sources: elements.sourcesButton.hidden,'
+            ' publish: elements.publishButton.hidden, changes: elements.changesButton.hidden,'
             ' name: elements.currentUser.textContent, userHidden: elements.currentUser.hidden });\n'
             'const anonymous = applySession({ required: true, user: null });\n'
             'const editor = applySession({ required: true, user: { Name: "Анна", Login: "anna", Role: "editor" } });\n'
@@ -705,15 +710,25 @@ class TestAuthUi:
         assert editor == {
             "admin": False, "settings": True, "users": True,   # редактору закрыты
             "logout": False, "name": "Анна", "userHidden": False,
+            # шаг 11.1: кнопки, изменяющие документацию, скрыты — роль
+            # editor работает с документацией в режиме чтения
+            "edit": True, "move": True, "newDoc": True,
+            "sources": True, "publish": True, "changes": True,
         }
         admin = result["afterAdmin"]
         assert admin["admin"] is True and admin["settings"] is False
         assert admin["users"] is False and admin["logout"] is False
         assert admin["name"] == "admin"       # пустое имя — логин
+        # шаг 11.1: администратору видны все кнопки редактирования
+        assert admin["edit"] is False and admin["newDoc"] is False
+        assert admin["move"] is False and admin["publish"] is False
+        assert admin["sources"] is False and admin["changes"] is False
         local = result["afterLocal"]
         assert local == {
             "admin": True, "settings": False, "users": False,
             "logout": False, "name": "Иван", "userHidden": False,
+            "edit": False, "move": False, "newDoc": False,
+            "sources": False, "publish": False, "changes": False,
         }
 
     def test_users_module_rules(self):

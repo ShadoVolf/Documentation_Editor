@@ -169,14 +169,42 @@ def put_settings(payload: SettingsPayload, request: Request):
         except DatabaseError as exc:
             return JSONResponse(status_code=500, content={"detail": str(exc)})
         if users == 0:
-            return JSONResponse(
-                status_code=409,
-                content={
-                    "detail": "Нельзя включить вход по паролю, пока нет ни одного "
-                    "пользователя: сначала создайте администратора командой "
-                    "user-add или в диалоге «Пользователи…»."
-                },
-            )
+            # Шаг 11.1: с источником «db» пользователи приходят из общей
+            # таблицы «Пользователи» — включать вход можно и без локальных
+            # пользователей, но только если таблица найдена, иначе после
+            # включения никто не войдёт.
+            if candidate.auth_source == "db":
+                from app.services import db_auth
+
+                try:
+                    probe = db_auth.status(
+                        candidate.auth_users_table,
+                        candidate.auth_roles_table,
+                        candidate.auth_admin_role,
+                    )
+                except DatabaseError as exc:
+                    return JSONResponse(status_code=500, content={"detail": str(exc)})
+                if not probe["ok"]:
+                    return JSONResponse(
+                        status_code=409,
+                        content={
+                            "detail": "Включить вход нельзя: таблица пользователей "
+                            f"«{candidate.auth_users_table}» в базе не найдена "
+                            f"или в ней нет колонок логина и пароля ({probe['detail']}) "
+                            "Создайте пользователя приложения в диалоге "
+                            "«Пользователи…» или исправьте таблицу."
+                        },
+                    )
+            else:
+                return JSONResponse(
+                    status_code=409,
+                    content={
+                        "detail": "Нельзя включить вход по паролю, пока нет ни одного "
+                        "пользователя: сначала создайте администратора в диалоге "
+                        "«Пользователи…» или выберите источником общую таблицу "
+                        "«Пользователи» базы данных (auth.source = db)."
+                    },
+                )
     try:
         save_config(candidate.source_path, candidate)
     except OSError as exc:

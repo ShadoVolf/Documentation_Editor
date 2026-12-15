@@ -1,15 +1,22 @@
-// users.js — диалог «Пользователи…» (шаг 9.1).
+// users.js — управление пользователями входа (шаги 9.1 и 11.1).
 //
-// Список пользователей входа, добавление, изменение имени, роли и пароля,
-// удаление (GET/POST /api/users, PUT/DELETE /api/users/{id}). Диалог
-// открывает администратор — кнопку прячет js/app.js, а права повторно
+// Список пользователей, добавление, изменение имени, роли и пароля,
+// удаление (GET/POST /api/users, PUT/DELETE /api/users/{id}). Панель
+// встраивается в диалог «Пользователи…» (кнопка в строке состояния) и
+// в диалог «Настройки…» (раздел «Пользователи»), права повторно
 // проверяет сервер. Пароли API не возвращает: пустое поле пароля при
 // изменении означает «не менять пароль».
+//
+// Роли (шаг 11.1): admin — администратор (редактирование документации,
+// настройки, пользователи), editor — только чтение. Вход может брать
+// учётные данные из общей таблицы «Пользователи» базы данных
+// (auth.source = db): тогда пароли проверяются в той базе, а список
+// ниже — пользователи приложения (запасной вход и сеансы).
 
 import { api } from "./api.js";
 import { confirmBox, dialog, el } from "./dom.js";
 
-const ROLE_TITLES = { admin: "администратор", editor: "редактор" };
+export const ROLE_TITLES = { admin: "администратор", editor: "только чтение" };
 
 /** Дата вида 2026-12-11T10:20:30 — как 11.12.2026. */
 function formatDate(value) {
@@ -17,7 +24,11 @@ function formatDate(value) {
   return date.length === 3 ? date.reverse().join(".") : String(value || "");
 }
 
-export function openUsers() {
+/**
+ * Панель управления пользователями: таблица и форма создания/изменения.
+ * Панель сама загружает список; root — элемент, куда она встаёт.
+ */
+export function mountUsersPanel(root) {
   const message = el("p", { class: "field-error", role: "alert" });
   const note = el("p", { class: "tree-empty", text: "Загрузка…" });
   const table = el("table", { class: "users-table" });
@@ -33,7 +44,7 @@ export function openUsers() {
     type: "password", autocomplete: "new-password", required: true, id: "user-password",
   });
   const roleSelect = el("select", { id: "user-role" }, [
-    el("option", { value: "editor", selected: true, text: "редактор" }),
+    el("option", { value: "editor", selected: true, text: "только чтение" }),
     el("option", { value: "admin", text: "администратор" }),
   ]);
   const formTitle = el("h4", { text: "Новый пользователь" });
@@ -51,27 +62,7 @@ export function openUsers() {
     el("div", { class: "users-form__buttons" }, [saveButton, cancelButton]),
   ]);
 
-  const { backdrop, body, footer } = dialog("Пользователи", {
-    id: "users-dialog",
-    onClose: () => backdrop.remove(),
-  });
-  body.append(
-    el("p", {
-      class: "tree-empty",
-      text: "Пользователи входа в редактор. Администратор управляет настройками, "
-        + "подключением к базе и пользователями; редактор работает с документацией. "
-        + "Имя пользователя — подпись статей, ревизий и решений.",
-    }),
-    note,
-    list,
-    formTitle,
-    form,
-    message,
-  );
-  footer.append(el("button", {
-    type: "button", text: "Закрыть", onClick: () => backdrop.remove(),
-  }));
-  document.body.appendChild(backdrop);
+  root.append(note, list, formTitle, form, message);
 
   let editing = null;   // изменяемый пользователь; null — добавление нового
 
@@ -86,13 +77,21 @@ export function openUsers() {
   }
 
   async function load() {
-    const { users, auth_enabled: authEnabled } = await api.users();
+    const { users, auth_enabled: authEnabled, auth_source: authSource } = await api.users();
     renderTable(users);
-    if (!users.length) {
+    if (!users.length && authSource === "db") {
+      note.textContent = "Пользователей приложения нет. Вход выполняется по общей "
+        + "таблице «Пользователи» базы данных; пользователь приложения появится "
+        + "после первого входа. Добавьте пользователя здесь, если нужен запасной вход.";
+    } else if (!users.length) {
       note.textContent = "Пользователей нет.";
     } else if (!authEnabled) {
       note.textContent = "Вход по паролю выключен: пользователи нужны только для подписи "
         + "статей. Включите вход в настройках, чтобы требовать пароль.";
+    } else if (authSource === "db") {
+      note.textContent = "Вход выполняется по общей таблице «Пользователи» базы данных: "
+        + "пароли проверяются там, роль «Администратор» даёт право редактирования. "
+        + "Пользователи ниже — копии для сеансов и запасной вход (пароль остаётся в общей базе).";
     } else {
       note.textContent = "";
     }
@@ -193,4 +192,26 @@ export function openUsers() {
       showError(error.message);
     }
   }
+}
+
+/** Диалог «Пользователи…» — та же панель, обёрнутая в модальное окно. */
+export function openUsers() {
+  const { backdrop, body, footer } = dialog("Пользователи", {
+    id: "users-dialog",
+    onClose: () => backdrop.remove(),
+  });
+  body.append(
+    el("p", {
+      class: "tree-empty",
+      text: "Пользователи входа в редактор. Администратор управляет настройками, "
+        + "подключением к базе, пользователями и редактирует документацию; "
+        + "остальные роли работают с документацией в режиме чтения. "
+        + "Имя пользователя — подпись статей, ревизий и решений.",
+    }),
+  );
+  mountUsersPanel(body);
+  footer.append(el("button", {
+    type: "button", text: "Закрыть", onClick: () => backdrop.remove(),
+  }));
+  document.body.appendChild(backdrop);
 }

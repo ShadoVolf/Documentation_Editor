@@ -8,8 +8,10 @@
 import { api } from "./api.js";
 import { confirmBox, dialog, el } from "./dom.js";
 
-/** Открыть историю статьи. card — карточка статьи. onRestored() — после восстановления. */
-export function openHistory({ card, onRestored }) {
+/** Открыть историю статьи. card — карточка статьи. onRestored() — после
+ *  восстановления. canRestore — показывать ли «Восстановить эту версию»
+ *  (право редактирования, шаг 11.1; сервер повторно проверяет права). */
+export function openHistory({ card, onRestored, canRestore = true }) {
   const docId = card.ID;
 
   const selectedId = el("span", { class: "tree-empty", text: "Выберите ревизию в таблице" });
@@ -21,6 +23,7 @@ export function openHistory({ card, onRestored }) {
 
   const restoreButton = el("button", {
     class: "btn btn--primary", type: "button", text: "Восстановить эту версию",
+    hidden: !canRestore,
     onClick: restoreSelected,
   });
   const compareButton = el("button", {

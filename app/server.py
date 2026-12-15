@@ -40,6 +40,7 @@ from app.api import docs as docs_api
 from app.api import export as export_api
 from app.api import images as images_api
 from app.api import issues as issues_api
+from app.api import pdfdocs as pdfdocs_api
 from app.api import programs as programs_api
 from app.api import publish as publish_api
 from app.api import releases as releases_api
@@ -285,6 +286,10 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     # API источников, импорта из GitHub и конфликтов (шаги 5.1–5.5):
     # источники программы, просмотр файлов, задание импорта, конфликты.
     app.include_router(sources_api.router)
+
+    # API документов ТУ из PDF-файлов на машине запуска: список файлов,
+    # страницы как изображения, текст и поиск по текстовым слоям.
+    app.include_router(pdfdocs_api.router)
 
     # Извлечение записей об обновлениях (шаг 4.5): после каждого
     # сохранения статьи предложенные записи попадают в очередь

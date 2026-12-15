@@ -39,6 +39,15 @@ GitHub хранятся только в этом файле и никогда н
     [limits]
     max_image_mb = 4          # максимальный размер скриншота
 
+    [pdf]
+    folder =                  # папка с PDF-документами (ТУ) на машине запуска;
+                              # пусто — кнопка «ТУ (PDF)…» сообщает, что папка не задана
+    text_search = true        # PDF с текстовым слоем преобразовывать в текст
+                              # для поиска; false — поиск по PDF выключен,
+                              # страницы всегда показываются как изображения
+    render_scale = 2          # масштаб рендера страниц (2 ≈ 144 dpi: 1 — быстрее,
+                              # 3 — крупнее и чётче, но дольше и тяжелее)
+
     [auth]
     enabled = false           # вход по паролю (шаг 9.1): обязателен для общего сервера
     session_hours = 12        # срок действия сеанса после входа
@@ -59,7 +68,7 @@ import sys
 from dataclasses import dataclass, field, fields
 from pathlib import Path
 
-SECTIONS = ("server", "database", "user", "github", "changes", "limits", "auth")
+SECTIONS = ("server", "database", "user", "github", "changes", "limits", "pdf", "auth")
 
 # Параметры, которые не возвращаются через API и не сохраняются в журнал.
 SECRET_PARAMS = frozenset({"database.password", "github.token"})
@@ -109,6 +118,14 @@ class Config:
 
     # [limits]
     limits_max_image_mb: int = 4
+
+    # [pdf] — документы ТУ из PDF-файлов на машине запуска сервера
+    pdf_folder: str = ""
+    # Отключаемое преобразование PDF в текст для поиска: у файла с текстовым
+    # слоем текст извлекается и индексируется; у сканов (без текстового слоя)
+    # текста нет — страницы показываются как изображения в любом случае.
+    pdf_text_search: bool = True
+    pdf_render_scale: int = 2
 
     # [auth] — вход по паролю (шаг 9.1)
     auth_enabled: bool = False
@@ -274,6 +291,9 @@ def _field_to_param() -> dict[str, tuple[str, str]]:
         "changes_mode": ("changes", "mode"),
         "changes_max_text_length": ("changes", "max_text_length"),
         "limits_max_image_mb": ("limits", "max_image_mb"),
+        "pdf_folder": ("pdf", "folder"),
+        "pdf_text_search": ("pdf", "text_search"),
+        "pdf_render_scale": ("pdf", "render_scale"),
         "auth_enabled": ("auth", "enabled"),
         "auth_session_hours": ("auth", "session_hours"),
         "auth_source": ("auth", "source"),
@@ -323,6 +343,7 @@ def validate_config(cfg: Config) -> None:
     _check_int_range("github.request_timeout", cfg.github_request_timeout, 1, 600)
     _check_int_range("changes.max_text_length", cfg.changes_max_text_length, 1, 65535)
     _check_int_range("limits.max_image_mb", cfg.limits_max_image_mb, 1, 1024)
+    _check_int_range("pdf.render_scale", cfg.pdf_render_scale, 1, 6)
     _check_int_range("auth.session_hours", cfg.auth_session_hours, 1, 24 * 30)
     if cfg.auth_source not in ("local", "db"):
         raise ConfigError(

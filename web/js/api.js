@@ -194,4 +194,19 @@ export const api = {
     request("GET", "/api/search", {
       params: { q, program_id: programId, kind, limit },
     }),
+
+  // Документы ТУ из PDF-файлов на сервере: список файлов, поиск по
+  // текстовым слоям, текст и изображение страницы.
+  pdfDocs: () => request("GET", "/api/pdfdocs"),
+  pdfSearch: (q, limit = 30) =>
+    request("GET", "/api/pdfdocs/search", { params: { q, limit } }),
+  pdfFileInfo: (name) =>
+    request("GET", `/api/pdfdocs/${encodeURIComponent(name)}/info`),
+  pdfFileText: (name) =>
+    request("GET", `/api/pdfdocs/${encodeURIComponent(name)}/text`),
+  pdfPageText: (name, page) =>
+    request("GET", `/api/pdfdocs/${encodeURIComponent(name)}/pages/${page}/text`),
+  pdfPageImageUrl: (name, page, scale) =>
+    `/api/pdfdocs/${encodeURIComponent(name)}/pages/${page}/image`
+    + (scale ? `?scale=${scale}` : ""),
 };

@@ -40,6 +40,7 @@ REQUIRED_PACKAGES = {
     "cryptography": "cryptography",
     "httpx": "httpx",
     "multipart": "python-multipart",
+    "pymupdf": "pymupdf",
 }
 _missing = []
 for _module, _package in REQUIRED_PACKAGES.items():
@@ -99,6 +100,7 @@ hiddenimports = (
     + collect_submodules("sqlalchemy")     # включая диалекты mysql
     + collect_submodules("pymysql")        # драйвер MySQL
     + collect_submodules("httpx")          # клиент GitHub API
+    + collect_submodules("pymupdf")        # PDF: ТУ из файлов на сервере
     + [
         "uvicorn.logging",
         "uvicorn.loops.auto",
@@ -121,6 +123,7 @@ hiddenimports = (
         "app.api.changes",
         "app.api.export",      # экспорт в Word, PDF и статический сайт (9.2)
         "app.api.sources",     # источники GitHub: MD из любой ветки, issues
+        "app.api.pdfdocs",     # ТУ из PDF-файлов на сервере
         "app.api.issues",      # забор issues в историю обновлений (10.x)
         "app.api.releases",
         "app.api.publish",     # публикация справки на GitHub Pages
@@ -132,6 +135,7 @@ hiddenimports = (
         "app.services.publish",
         "app.services.releases",
         "app.services.sources",
+        "app.services.pdfdocs",   # ТУ из PDF-файлов на сервере
         "tools.db_init",       # создание таблиц при первом запуске exe
     ]
 )

@@ -17,6 +17,7 @@ import { openSearch } from "./search.js";
 import { openSettings } from "./settings.js";
 import { openSetupWizard } from "./setup.js";
 import { openSourcesPanel } from "./sources.js";
+import { openPdfPanel } from "./pdfdocs.js";
 import { renderTree } from "./tree.js";
 import { openUsers } from "./users.js";
 import { renderArticle, renderEmpty } from "./viewer.js";
@@ -48,6 +49,7 @@ const elements = {
   historyButton: document.getElementById("history-button"),
   exportButton: document.getElementById("export-button"),
   sourcesButton: document.getElementById("sources-button"),
+  pdfButton: document.getElementById("pdf-button"),
   publishButton: document.getElementById("publish-button"),
   changesButton: document.getElementById("changes-button"),
   changesBadge: document.getElementById("changes-badge"),
@@ -506,6 +508,13 @@ elements.sourcesButton.addEventListener("click", () => {
       elements.changesBadge.hidden = count === 0;
     },
   });
+});
+
+// Панель «ТУ (PDF)…»: документы ТУ из PDF-файлов в папке на машине
+// запуска сервера. Чтение — доступно любой роли, кнопка не скрывается.
+elements.pdfButton.addEventListener("click", () => {
+  showStatusError("");
+  openPdfPanel();
 });
 
 // Панель «Изменения» выбранной программы (шаг 4.6).

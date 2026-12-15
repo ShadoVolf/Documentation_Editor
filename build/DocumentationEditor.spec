@@ -11,10 +11,16 @@
 
 import importlib
 import os
+import sys
 
+import PyInstaller
 from PyInstaller.utils.hooks import collect_submodules
 
 block_cipher = None
+
+# PyInstaller задаёт SPECPATH — каталог, где лежит файл спецификации.
+# Корень проекта — на один уровень выше каталога build/.
+ROOT = os.path.abspath(os.path.join(SPECPATH, ".."))
 
 # Проверка окружения перед Analysis. PyInstaller не прерывает сборку, если
 # импортируемых модулей в окружении нет: он пишет предупреждения в
@@ -42,17 +48,42 @@ for _module, _package in REQUIRED_PACKAGES.items():
     except ImportError:
         _missing.append(f"{_module} (pip install {_package})")
 if _missing:
-    raise SystemExit(
-        "Сборка остановлена: в этом окружении Python нет пакетов:\n"
-        + "".join(f"  - {name}\n" for name in _missing)
-        + "\nУстановите зависимости и повторите сборку:\n"
-        "  pip install -r requirements-lock.txt\n"
-        "  pyinstaller build/DocumentationEditor.spec --noconfirm"
+    # Несовпадение версий PyInstaller — верный признак того, что pip
+    # install выполнялся в другое окружение: версия зафиксирована в
+    # requirements-lock.txt, и в окружении сборки была бы та же. Так,
+    # «pip install выполнен, в IDE проект запускается, а сборка ругается
+    # на пакеты» означает «командная строка использует другой Python»:
+    # IDE запускает проект из своего venv, а pyinstaller в PATH — из
+    # другого интерпретатора. Команды ниже привязаны к нему явно.
+    _pinned = None
+    try:
+        with open(os.path.join(ROOT, "requirements-lock.txt"), encoding="utf-8") as _lock:
+            for _line in _lock:
+                if _line.strip().startswith("pyinstaller=="):
+                    _pinned = _line.strip().partition("==")[2]
+                    break
+    except OSError:
+        pass
+    _hint = (
+        f"Подсказка: здесь PyInstaller {PyInstaller.__version__}, а в\n"
+        f"requirements-lock.txt зафиксирован {_pinned}: pip install\n"
+        "выполнялся в другое окружение — IDE запускает проект из своего\n"
+        "venv, а pyinstaller в командной строке — из другого Python.\n\n"
+        if _pinned and _pinned != PyInstaller.__version__
+        else ""
     )
-
-# PyInstaller задаёт SPECPATH — каталог, где лежит файл спецификации.
-# Корень проекта — на один уровень выше каталога build/.
-ROOT = os.path.abspath(os.path.join(SPECPATH, ".."))
+    raise SystemExit(
+        "Сборка остановлена: в окружении Python, где запущен PyInstaller,\n"
+        "нет пакетов:\n"
+        + "".join(f"  - {name}\n" for name in _missing)
+        + "\n"
+        + _hint
+        + "PyInstaller использует интерпретатор:\n"
+        f"  {sys.executable}\n"
+        "Установите зависимости именно в это окружение и повторите:\n"
+        f'  "{sys.executable}" -m pip install -r requirements-lock.txt\n'
+        f'  "{sys.executable}" -m PyInstaller build/DocumentationEditor.spec --noconfirm'
+    )
 
 datas = [
     # Каталог интерфейса: html, css, js и vendor (markdown-it, DOMPurify).

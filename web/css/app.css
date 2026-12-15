@@ -1051,3 +1051,42 @@ button.btn--danger { border-color: var(--danger); color: var(--danger); }
   word-break: break-word;
   font-size: .9rem;
 }
+
+/* Выбор и управление папками PDF (панель «ТУ (PDF)…»). */
+.pdf-folder-row { display: flex; }
+.pdf-folder-select {
+  flex: 1;
+  min-width: 0;
+  padding: 5px 8px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg-input);
+  color: inherit;
+}
+.pdf-folder-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.pdf-folder-form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-input);
+}
+.pdf-folder-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: .85rem;
+  color: var(--color-hint);
+}
+.pdf-folder-form .editor-input { margin-top: 2px; }
+.pdf-folder-form__buttons {
+  display: flex;
+  gap: 6px;
+  justify-content: flex-end;
+}

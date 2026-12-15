@@ -40,8 +40,9 @@ GitHub хранятся только в этом файле и никогда н
     max_image_mb = 4          # максимальный размер скриншота
 
     [pdf]
-    folder =                  # папка с PDF-документами (ТУ) на машине запуска;
-                              # пусто — кнопка «ТУ (PDF)…» сообщает, что папка не задана
+    folder =                  # одна папка PDF (совместимость); список папок —
+                              # секции [pdf_docs.<key>] с path и alias (название),
+                              # разделы «Документы ТУ (PDF)» панели «ТУ (PDF)…»
     text_search = true        # PDF с текстовым слоем преобразовывать в текст
                               # для поиска; false — поиск по PDF выключен,
                               # страницы всегда показываются как изображения
@@ -64,6 +65,7 @@ from __future__ import annotations
 
 import configparser
 import os
+import re
 import sys
 from dataclasses import dataclass, field, fields
 from pathlib import Path
@@ -257,13 +259,144 @@ def load_config(
 
 
 def save_config(path: Path | None, cfg: Config) -> None:
-    """Записать конфигурацию в файл (используется и при первом запуске)."""
+    """Записать конфигурацию в файл (используется и при первом запуске).
+
+    Секции, которыми поля Config не управляют (например, [pdf_docs.<key>]
+    с папками PDF-документов), сохраняются как есть: файл читается перед
+    записью, и неизвестные секции переносятся в результат без изменений.
+    """
     if path is None:
         path = cfg.source_path or get_default_config_path()
     path = Path(path)
     parser = cfg.to_parser()
+    if path.exists():
+        existing = configparser.ConfigParser(interpolation=None)
+        try:
+            existing.read(path, encoding="utf-8")
+        except (configparser.Error, UnicodeDecodeError, OSError):
+            existing = configparser.ConfigParser()  # перезаписать как раньше
+        for section in existing.sections():
+            if section in SECTIONS or parser.has_section(section):
+                continue
+            parser.add_section(section)
+            for option, value in existing.items(section):
+                parser.set(section, option, value)
     with open(path, "w", encoding="utf-8") as fh:
         parser.write(fh)
+
+
+# ----------------------------------------------------------------------
+# Папки PDF-документов: секции [pdf_docs.<key>]
+# ----------------------------------------------------------------------
+# Каждая папка — своя секция с параметрами path (путь на машине запуска
+# сервера) и alias (название для интерфейса). Раздел [pdf] folder остаётся
+# для одной папки без имени (совместимость) и попадает в список с ключом
+# «default».
+PDF_FOLDER_PREFIX = "pdf_docs"
+LEGACY_FOLDER_KEY = "default"
+
+# Ключ секции: латиница, цифры, «_», «-» — участвует в адресах API.
+FOLDER_KEY_RE = re.compile(r"^[A-Za-z0-9_-]+$")
+
+
+def _pdf_config_path(path: Path | None) -> Path:
+    """Файл настройки для секций папок: заданный, из конфигурации или по умолчанию."""
+    if path is not None:
+        return Path(path)
+    return get_default_config_path()
+
+
+def _read_config_parser(path: Path) -> configparser.ConfigParser:
+    """Прочитать config.ini; файла может не быть — пустой парсер."""
+    parser = configparser.ConfigParser(
+        interpolation=None, inline_comment_prefixes=(";", "#")
+    )
+    if path.exists():
+        parser.read(path, encoding="utf-8")
+    return parser
+
+
+def _write_config_parser(path: Path, parser: configparser.ConfigParser) -> None:
+    """Записать парсер в config.ini, сохранив права на файл при перезаписи."""
+    with open(path, "w", encoding="utf-8") as fh:
+        parser.write(fh)
+
+
+def load_pdf_folders(path: Path | None = None) -> list[dict]:
+    """Папки PDF из секций [pdf_docs.<key>]: [{Id, Path, Alias}] по возрастанию ключа."""
+    parser = _read_config_parser(_pdf_config_path(path))
+    prefix = f"{PDF_FOLDER_PREFIX}."
+    folders = []
+    for section in parser.sections():
+        if not section.startswith(prefix):
+            continue
+        key = section[len(prefix):]
+        if not FOLDER_KEY_RE.match(key):
+            continue  # раздел не приложения — не трогаем и не показываем
+        folders.append({
+            "Id": key,
+            "Path": parser.get(section, "path", fallback="").strip(),
+            "Alias": parser.get(section, "alias", fallback="").strip(),
+        })
+    folders.sort(key=lambda item: item["Id"])
+    return folders
+
+
+def save_pdf_folder(path: Path | None, key: str, folder: str, alias: str) -> str:
+    """Создать или обновить секцию [pdf_docs.<key>]; возвращает ключ.
+
+    Ключ проверяется: латиница, цифры, «_», «-»; ключ «default» занят
+    единичной папкой из [pdf] folder.
+    """
+    key = (key or "").strip()
+    if not FOLDER_KEY_RE.match(key):
+        raise ConfigError(
+            "Ключ папки PDF: допускаются латинские буквы, цифры, «_» и «-», "
+            f"получено {key!r}"
+        )
+    if key == LEGACY_FOLDER_KEY:
+        raise ConfigError(
+            "Ключ папки PDF «default» занят единичной папкой из параметра "
+            "pdf.folder — выберите другой ключ."
+        )
+    parser = _read_config_parser(_pdf_config_path(path))
+    section = f"{PDF_FOLDER_PREFIX}.{key}"
+    if not parser.has_section(section):
+        parser.add_section(section)
+    parser.set(section, "path", (folder or "").strip())
+    parser.set(section, "alias", (alias or "").strip())
+    _write_config_parser(_pdf_config_path(path), parser)
+    return key
+
+
+def delete_pdf_folder(path: Path | None, key: str) -> None:
+    """Удалить секцию [pdf_docs.<key>] (отсутствующая — без ошибки)."""
+    parser = _read_config_parser(_pdf_config_path(path))
+    section = f"{PDF_FOLDER_PREFIX}.{(key or '').strip()}"
+    if parser.has_section(section):
+        parser.remove_section(section)
+        _write_config_parser(_pdf_config_path(path), parser)
+
+
+def new_folder_key(path: Path | None = None) -> str:
+    """Свободный ключ папки: f1, f2, ..."""
+    taken = {item["Id"] for item in load_pdf_folders(path)}
+    number = 1
+    while f"f{number}" in taken:
+        number += 1
+    return f"f{number}"
+
+
+def clean_folder_value(value: str) -> str:
+    """Значение параметра с путём → чистый путь.
+
+    Убираются пробелы по краям и кавычки, которые попадают в значение,
+    если путь скопирован из адресной строки проводника («"C:\\ТУ"»).
+    """
+    cleaned = (value or "").strip()
+    if len(cleaned) >= 2 and cleaned[0] == cleaned[-1] and cleaned[0] in "\"'":
+        cleaned = cleaned[1:-1].strip()
+    return cleaned
 
 
 # ----------------------------------------------------------------------

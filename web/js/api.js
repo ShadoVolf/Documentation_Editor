@@ -195,18 +195,24 @@ export const api = {
       params: { q, program_id: programId, kind, limit },
     }),
 
-  // Документы ТУ из PDF-файлов на сервере: список файлов, поиск по
+  // Документы ТУ из PDF-файлов на сервере: папки с алиасами, поиск по
   // текстовым слоям, текст и изображение страницы.
   pdfDocs: () => request("GET", "/api/pdfdocs"),
+  pdfAddFolder: (path, alias) =>
+    request("POST", "/api/pdfdocs/folders", { body: { path, alias } }),
+  pdfUpdateFolder: (key, path, alias) =>
+    request("PUT", `/api/pdfdocs/folders/${encodeURIComponent(key)}`, { body: { path, alias } }),
+  pdfDeleteFolder: (key) =>
+    request("DELETE", `/api/pdfdocs/folders/${encodeURIComponent(key)}`),
   pdfSearch: (q, limit = 30) =>
     request("GET", "/api/pdfdocs/search", { params: { q, limit } }),
-  pdfFileInfo: (name) =>
-    request("GET", `/api/pdfdocs/${encodeURIComponent(name)}/info`),
-  pdfFileText: (name) =>
-    request("GET", `/api/pdfdocs/${encodeURIComponent(name)}/text`),
-  pdfPageText: (name, page) =>
-    request("GET", `/api/pdfdocs/${encodeURIComponent(name)}/pages/${page}/text`),
-  pdfPageImageUrl: (name, page, scale) =>
-    `/api/pdfdocs/${encodeURIComponent(name)}/pages/${page}/image`
+  pdfFileInfo: (folderId, name) =>
+    request("GET", `/api/pdfdocs/${encodeURIComponent(folderId)}/info/${encodeURIComponent(name)}`),
+  pdfFileText: (folderId, name) =>
+    request("GET", `/api/pdfdocs/${encodeURIComponent(folderId)}/text/${encodeURIComponent(name)}`),
+  pdfPageText: (folderId, name, page) =>
+    request("GET", `/api/pdfdocs/${encodeURIComponent(folderId)}/pages/${encodeURIComponent(name)}/${page}/text`),
+  pdfPageImageUrl: (folderId, name, page, scale) =>
+    `/api/pdfdocs/${encodeURIComponent(folderId)}/pages/${encodeURIComponent(name)}/${page}/image`
     + (scale ? `?scale=${scale}` : ""),
 };

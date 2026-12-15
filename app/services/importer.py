@@ -41,6 +41,7 @@ import posixpath
 import re
 from dataclasses import dataclass
 from fnmatch import fnmatch
+from urllib.parse import unquote
 
 from app.db import execute
 from app.services import changes as changes_service
@@ -72,8 +73,12 @@ STATUS_TITLES = {
     STATUS_SKIPPED: "пропущен",
 }
 
-# Markdown-ссылка на изображение: ![alt](url "необязательный заголовок").
-_IMAGE_REF_RE = re.compile(r"!\[([^\]]*)\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\s*\)")
+# Markdown-ссылка на изображение (CommonMark): ![alt](url "необязательный
+# заголовок"). Путь с пробелами записывается либо кодированием (%20),
+# либо в угловых скобках — <file name.png>; поддерживаются обе формы.
+_IMAGE_REF_RE = re.compile(
+    r"!\[([^\]]*)\]\((?:<([^>]*)>|([^)\s]+))(?:\s+\"[^\"]*\")?\s*\)"
+)
 
 # Первый заголовок `# ` (уровень 1, начало строки).
 _H1_RE = re.compile(r"^#\s+(.+?)\s*$", re.MULTILINE)
@@ -151,7 +156,9 @@ def resolve_image_path(url: str, md_path: str) -> str | None:
     Абсолютные адреса (http://, https:// и другие схемы) и якоря
     возвращаются как None — они при импорте не меняются. Относительный
     путь разрешается от папки файла, путь от корня репозитория
-    (начинается с «/») — от корня.
+    (начинается с «/») — от корня. Кодированные символы (%20 и другие)
+    декодируются: GitHub API ожидает настоящий путь файла, а не адрес
+    из ссылки, иначе путь кодируется повторно и файл не находится.
     """
     clean = url.strip()
     if clean.startswith(_ABSOLUTE_PREFIXES):
@@ -161,6 +168,7 @@ def resolve_image_path(url: str, md_path: str) -> str | None:
         return None
     if clean.startswith("<") and clean.endswith(">"):
         clean = clean[1:-1]
+    clean = unquote(clean)
     if clean.startswith("/"):  # от корня репозитория
         return posixpath.normpath(clean.lstrip("/"))
     base = posixpath.dirname(md_path)
@@ -342,7 +350,8 @@ def _download_images(
     pieces: list[str] = []
     cursor = 0
     for match in image_refs(text):
-        alt, url = match.group(1), match.group(2)
+        # группа 2 — путь в угловых скобках, группа 3 — обычный
+        alt, url = match.group(1), match.group(2) or match.group(3)
         pieces.append(text[cursor : match.start()])
         cursor = match.end()
         repo_path = resolve_image_path(url, md_path)
@@ -369,14 +378,17 @@ def _download_images(
                 f"{repo_path}: изображение больше лимита {image_limit // (1024 * 1024)} МБ."
             )
             continue
-        from app.api.images import detect_image_type
+        from app.api.images import detect_image_type, normalize_placeholder
 
         mime = detect_image_type(data)
         if mime is None:
             pieces.append(match.group(0))
             warnings.append(f"{repo_path}: файл не является изображением PNG, JPEG или BMP.")
             continue
-        base = posixpath.splitext(posixpath.basename(repo_path))[0]
+        # Имя файла нормализуется как при загрузке: пробелы и скобки
+        # («Снимок экрана 1.png») заменяются на «_», иначе маркер
+        # [[img:…]] с пробелом не находится предпросмотром статьи.
+        base = normalize_placeholder(posixpath.splitext(posixpath.basename(repo_path))[0])
         placeholder = _unique_placeholder(base, taken)
         taken.add(placeholder)
         images.append(

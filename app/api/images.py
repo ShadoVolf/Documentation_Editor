@@ -9,7 +9,9 @@ GET /api/docs/{id}/images — список, GET /api/docs/{id}/images/{ph} —
 
 Правила модуля Documentation: расширения .png, .jpg, .jpeg, .bmp без
 учёта регистра; лимит размера из config.ini (limits.max_image_mb);
-имя плейсхолдера — буквы (латиница и кириллица), цифры, «_», «-», «.».
+имя плейсхолдера — буквы (латиница и кириллица), цифры, «_», «-», «.»;
+если имя берётся из файла (поле не заполнено), пробелы и скобки
+типовых имён скриншотов заменяются на «_» (normalize_placeholder).
 """
 from __future__ import annotations
 
@@ -46,6 +48,18 @@ def detect_image_type(data: bytes) -> str | None:
         if data.startswith(signature):
             return mime
     return None
+
+
+def normalize_placeholder(name: str) -> str:
+    """Допустимое имя плейсхолдера из произвольного имени файла.
+
+    Типовые имена скриншотов — «Снимок экрана (1).png», «Screenshot
+    2026-12-15 at 10.00.png» — содержат пробелы и скобки, которые не
+    входят в PLACEHOLDER_RE. Недопустимые символы заменяются на «_»,
+    повторные «_» сжимаются, края чистятся; пустой результат — «image».
+    """
+    cleaned = re.sub(r"[^\w\-.]+", "_", name.strip())
+    return cleaned.strip("._-") or "image"
 
 
 def _error(status: int, message: str) -> JSONResponse:
@@ -134,15 +148,19 @@ async def upload_image(
             "(содержимое не совпадает с расширением).",
         )
 
-    if placeholder:
-        placeholder = placeholder.strip()
+    # Плейсхолдер из поля формы проверяется строго: пользователь просит
+    # конкретное имя. Без заполненного поля имя берётся из файла и
+    # нормализуется (пробелы и скобки скриншотов — «Снимок экрана (1).png»).
+    typed = (placeholder or "").strip()
+    if typed:
+        if not PLACEHOLDER_RE.match(typed):
+            return _error(
+                400,
+                "Имя плейсхолдера состоит из букв (латиница и кириллица), цифр, «_», «-» и «.».",
+            )
+        placeholder = typed
     else:
-        placeholder = PurePosixPath(filename).stem
-    if not placeholder or not PLACEHOLDER_RE.match(placeholder):
-        return _error(
-            400,
-            "Имя плейсхолдера состоит из букв (латиница и кириллица), цифр, «_», «-» и «.».",
-        )
+        placeholder = normalize_placeholder(PurePosixPath(filename).stem)
 
     unique = _unique_placeholder(doc_id, placeholder)
     execute(
@@ -203,5 +221,6 @@ __all__ = [
     "ALLOWED_EXTENSIONS",
     "PLACEHOLDER_RE",
     "detect_image_type",
+    "normalize_placeholder",
     "router",
 ]

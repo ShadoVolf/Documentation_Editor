@@ -111,6 +111,37 @@ class TestUpload:
         assert response.status_code == 400
         assert "плейсхолдера" in response.json()["detail"]
 
+    def test_placeholder_from_filename_normalized(self, client, doc):
+        """Имя из файла с пробелами и скобками (типовой скриншот Windows
+        «Снимок экрана (1).png») нормализуется, а не отклоняется: поле
+        «Плейсхолдер» при загрузке чаще всего не заполнено.
+        """
+        response = upload(client, doc["ID"], "Снимок экрана (1).png", PNG_1PX)
+        assert response.status_code == 200, response.text
+        assert response.json()["placeholder"] == "Снимок_экрана_1"
+        card = client.get(f"/api/docs/{doc['ID']}").json()
+        assert "[[img:Снимок_экрана_1]]" in card["Content"]
+
+    @pytest.mark.parametrize("filename,expected", [
+        ("Screenshot 2026-12-15 at 10.00.00.png", "Screenshot_2026-12-15_at_10.00.00"),
+        ("figure 2.png", "figure_2"),
+        ("IMG 20251215 123456.png", "IMG_20251215_123456"),
+        ("изображение №5.png", "изображение_5"),
+        ("###.png", "image"),  # имя целиком из недопустимых символов
+    ])
+    def test_filename_placeholder_variants(self, client, doc, filename, expected):
+        response = upload(client, doc["ID"], filename, PNG_1PX)
+        assert response.status_code == 200, response.text
+        assert response.json()["placeholder"] == expected
+
+    def test_whitespace_typed_placeholder_falls_back(self, client, doc):
+        """Поле из одних пробелов считается незаполненным: имя берётся
+        из файла, а не отклоняется ошибкой про имя плейсхолдера.
+        """
+        response = upload(client, doc["ID"], "shot one.png", PNG_1PX, placeholder="   ")
+        assert response.status_code == 200, response.text
+        assert response.json()["placeholder"] == "shot_one"
+
     def test_cyrillic_placeholder_accepted(self, client, doc):
         """План, шаг 2.5: правило плейсхолдера `^[\\w\\-.]+$` допускает кириллицу.
 

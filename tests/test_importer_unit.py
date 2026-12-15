@@ -13,7 +13,9 @@ from __future__ import annotations
 
 import pytest
 
+from app.services.github import GitHubError
 from app.services.importer import (
+    _download_images,
     decode_markdown,
     file_section,
     file_slug,
@@ -181,7 +183,84 @@ class TestImageRefs:
     def test_angle_brackets(self):
         assert resolve_image_path("<pic.png>", "docs/file.md") == "docs/pic.png"
 
+    def test_percent_escapes_decoded(self):
+        """GitHub-редакторы пишут пробелы в ссылках как %20: путь
+        декодируется до настоящего имени файла, иначе при запросе к API
+        он кодируется повторно и файл в репозитории не находится.
+        """
+        assert resolve_image_path("images/shot%201.png", "docs/guide.md") == "docs/images/shot 1.png"
+        assert resolve_image_path(
+            "images/%D1%81%D0%BD%D0%B8%D0%BC%D0%BE%D0%BA.png", "docs/guide.md"
+        ) == "docs/images/снимок.png"
+
     def test_only_query_or_fragment_is_none(self):
         """Ссылка из одного запроса или якоря — не изображение."""
         assert resolve_image_path("?raw=true", "docs/file.md") is None
         assert resolve_image_path("", "docs/file.md") is None
+
+
+# Минимальный корректный PNG (сигнатура + заголовок IHDR).
+PNG_1PX = (
+    b"\x89PNG\r\n\x1a\n"
+    b"\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00"
+    b"\x1f\x15\xc4\x89"
+)
+
+
+class _FakeClient:
+    """Клиент GitHub, отдающий файлы по пути в репозитории."""
+
+    def __init__(self, files: dict[str, bytes]):
+        self.files = files
+
+    def get_file(self, owner: str, repo: str, path: str, branch: str, size_hint: int = 0) -> bytes:
+        if path not in self.files:
+            raise GitHubError(f"Нет файла {path}")
+        return self.files[path]
+
+
+class TestDownloadImages:
+    """Загрузка изображений по ссылкам: плейсхолдер из имени файла (8.4)."""
+
+    SOURCE = {"Owner": "o", "Repo": "r", "Branch": "main"}
+    LIMIT = 4 * 1024 * 1024
+
+    def test_placeholder_normalized(self):
+        """Имя файла с пробелами нормализуется как при загрузке: маркер
+        [[img:…]] с пробелом не находится предпросмотром статьи. Путь
+        с пробелами в Markdown записывается в угловых скобках (CommonMark).
+        """
+        text = "Текст\n\n![подпись](<images/Снимок экрана 1.png>)\n"
+        client = _FakeClient({"docs/images/Снимок экрана 1.png": PNG_1PX})
+        content, images, warnings = _download_images(
+            text, "docs/guide.md", self.SOURCE, client, set(), self.LIMIT
+        )
+        assert warnings == []
+        assert [image.placeholder for image in images] == ["Снимок_экрана_1"]
+        assert content == "Текст\n\n[[img:Снимок_экрана_1]]\n"
+
+    def test_percent_path_resolved(self):
+        """Ссылка с %20 указывает на файл с пробелом в имени: путь
+        декодируется, файл находится и загружается.
+        """
+        text = "![подпись](images/shot%201.png)\n"
+        client = _FakeClient({"docs/images/shot 1.png": PNG_1PX})
+        content, images, warnings = _download_images(
+            text, "docs/guide.md", self.SOURCE, client, set(), self.LIMIT
+        )
+        assert warnings == []
+        assert [image.placeholder for image in images] == ["shot_1"]
+        assert content == "[[img:shot_1]]\n"
+
+    def test_unique_suffix_after_normalization(self):
+        """Разные имена, одинаковые после нормализации, получают _2."""
+        client = _FakeClient({
+            "docs/shot 1.png": PNG_1PX,
+            "docs/shot_1.png": PNG_1PX,
+        })
+        content, images, _warnings = _download_images(
+            "![a](shot%201.png)\n![b](shot_1.png)\n", "docs/guide.md",
+            self.SOURCE, client, set(), self.LIMIT,
+        )
+        assert [image.placeholder for image in images] == ["shot_1", "shot_1_2"]
+        assert content == "[[img:shot_1]]\n[[img:shot_1_2]]\n"

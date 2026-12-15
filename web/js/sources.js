@@ -3,6 +3,8 @@
 // Панель «GitHub…» выбранной программы:
 //   * список источников (репозиторий, ветка, папка, маска, последняя
 //     синхронизация) с добавлением, правкой и удалением (шаг 5.1);
+//     у поля «Ветка» — подсказка имён веток с GitHub: имя вводится
+//     как на GitHub, посимвольно, включая регистр букв;
 //   * диалог просмотра файлов перед импортом: таблица с флажками и
 //     состояниями «новый», «изменён», «без изменений», «конфликт»
 //     (шаг 5.3);
@@ -158,9 +160,23 @@ export function openSourcesPanel({ programId, programName, onDocsChanged, onDraf
     }
     const owner = el("input", { class: "editor-input", type: "text", placeholder: "Владелец (например, ShadoVolf)" });
     const repo = el("input", { class: "editor-input", type: "text", placeholder: "Репозиторий (например, MeasureJ2)" });
-    const branch = el("input", { class: "editor-input", type: "text", value: source ? source.Branch : "main" });
+    // Подсказка имён веток: список загружается с GitHub по кнопке ниже и
+    // подставляется в datalist — имя ветки всегда совпадает с GitHub
+    // посимвольно, включая регистр (Main_test и main_test — разные ветки).
+    const branchList = el("datalist", { id: "github-branches-list" });
+    const branchHint = el("div", {
+      class: "source-hint",
+      text: "Имя ветки — как на GitHub, включая регистр букв.",
+    });
+    const branch = el("input", {
+      class: "editor-input", type: "text",
+      value: source ? source.Branch : "main", list: "github-branches-list",
+    });
     const path = el("input", { class: "editor-input", type: "text", placeholder: "Папка (пусто — корень репозитория)" });
     const include = el("input", { class: "editor-input", type: "text", value: source ? source.Include : "*.md" });
+    const loadBranchesButton = el("button", {
+      class: "btn", type: "button", text: "Ветки с GitHub…", onClick: loadBranches,
+    });
     const submitButton = el("button", {
       class: "btn btn--primary", type: "button",
       text: source ? "Сохранить источник" : "Добавить источник",
@@ -175,11 +191,13 @@ export function openSourcesPanel({ programId, programName, onDocsChanged, onDraf
       el("div", { class: "source-form" }, [
         el("label", {}, [el("span", { text: "Владелец" }), owner]),
         el("label", {}, [el("span", { text: "Репозиторий" }), repo]),
-        el("label", {}, [el("span", { text: "Ветка" }), branch]),
+        el("label", {}, [el("span", { text: "Ветка" }), branch, branchHint]),
+        branchList,
         el("label", {}, [el("span", { text: "Папка" }), path]),
         el("label", {}, [el("span", { text: "Маска файлов" }), include]),
       ]),
       el("div", { class: "images-block__controls", style: "margin-top:6px" }, [
+        loadBranchesButton,
         submitButton,
         source ? el("button", {
           class: "btn", type: "button", text: "Отменить правку",
@@ -187,6 +205,32 @@ export function openSourcesPanel({ programId, programName, onDocsChanged, onDraf
         }) : "",
       ]),
     );
+
+    async function loadBranches() {
+      message.textContent = "";
+      const ownerValue = owner.value.trim();
+      const repoValue = repo.value.trim();
+      if (!ownerValue || !repoValue) {
+        message.textContent = "Заполните владельца и репозиторий, чтобы загрузить ветки.";
+        return;
+      }
+      loadBranchesButton.disabled = true;
+      try {
+        const { branches } = await api.githubBranches(ownerValue, repoValue);
+        branchList.replaceChildren(
+          ...branches.map((name) => el("option", { value: name })),
+        );
+        branchHint.textContent = branches.length === 0
+          ? "В репозитории нет веток."
+          : branches.length === 1
+            ? `На GitHub только ветка ${branches[0]} — возможно, остальные не отправлены (git push).`
+            : `Веток на GitHub: ${branches.length}. Выберите имя из подсказки у поля «Ветка».`;
+      } catch (error) {
+        message.textContent = error.message;
+      } finally {
+        loadBranchesButton.disabled = false;
+      }
+    }
 
     async function submit() {
       message.textContent = "";

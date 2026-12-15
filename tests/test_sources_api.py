@@ -5,7 +5,8 @@
 нет. Проверяются критерии готовности шагов:
 
 5.1 — несколько источников у программы; добавление, правка, удаление;
-      дубликат отклоняется; поля проверяются;
+      дубликат отклоняется; поля проверяются; подсказка веток
+      репозитория для поля «Ветка»;
 5.3 — preview показывает файлы с состояниями «новый», «изменён»,
       «без изменений», «конфликт» и правила «файл — статья»
       (Slug, заголовок, раздел); понятные ошибки (нет файлов,
@@ -101,6 +102,12 @@ class FakeRepo:
             return httpx.Response(200, json=self.tree_payload())
         if raw_path == f"/repos/{OWNER}/{REPO}/commits/main":
             return httpx.Response(200, json={"sha": self.commit()})
+        if raw_path == f"/repos/{OWNER}/{REPO}/branches":
+            return httpx.Response(200, json=[
+                {"name": "main", "commit": {"sha": self.commit()}},
+                {"name": "feature/stage-5", "commit": {"sha": "b" * 40}},
+                {"name": "Main_test", "commit": {"sha": "c" * 40}},
+            ])
         prefix = f"/repos/{OWNER}/{REPO}/contents/"
         if raw_path.startswith(prefix):
             path = raw_path[len(prefix):]
@@ -270,6 +277,30 @@ class TestSourcesCrud:
         assert client.post("/api/sources/999/preview", headers=XRW, json={}).status_code == 404
         response = client.post("/api/sources/999/import", headers=XRW, json={"Paths": ["a.md"]})
         assert response.status_code == 404
+
+    def test_branches_hint(self, client):
+        """Ветки репозитория для подсказки в поле «Ветка» (шаг 5.1).
+
+        Имена приходят как на GitHub, включая регистр: Main_test
+        и main_test — разные ветки, подсказка исключает опечатки.
+        """
+        response = client.get(
+            "/api/github/branches", params={"owner": OWNER, "repo": REPO})
+        assert response.status_code == 200
+        assert response.json() == {"branches": ["main", "feature/stage-5", "Main_test"]}
+
+    def test_branches_hint_invalid_owner(self, client):
+        response = client.get(
+            "/api/github/branches", params={"owner": "владелец", "repo": REPO})
+        assert response.status_code == 400
+        assert "Владелец" in response.json()["detail"]
+
+    def test_branches_hint_repo_not_found(self, client):
+        """Несуществующий репозиторий — 404 с именем репозитория."""
+        response = client.get(
+            "/api/github/branches", params={"owner": OWNER, "repo": "missing"})
+        assert response.status_code == 404
+        assert f"{OWNER}/missing" in response.json()["detail"]
 
 
 # ----------------------------------------------------------------------

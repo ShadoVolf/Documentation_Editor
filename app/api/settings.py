@@ -3,6 +3,11 @@
 Секретные параметры (пароль базы, токен GitHub) не возвращаются
 в ответах: вместо значения отдаётся «***», если оно задано. При сохранении
 пустая строка для секретного параметра означает «оставить прежнее значение».
+Токен GitHub дополнительно виден маской «ghp_••••••0Dly» (поле
+``github_token_hint``: первые и последние символы, середина скрыта) —
+по маске видно, что токен сохранён и какой именно; целиком токен
+не покидает config.ini. Явное удаление токена — отдельное действие:
+``DELETE /api/settings/token`` (пустое поле в PUT означало бы «оставить»).
 Изменение настроек базы пересоздаёт соединение. Проверка соединения по
 указанным параметрам — в мастере первого запуска (шаг 6.2,
 app/api/setup.py: POST /api/setup/check и POST /api/setup/save).
@@ -14,7 +19,7 @@ app/api/setup.py: POST /api/setup/check и POST /api/setup/save).
 """
 from __future__ import annotations
 
-from dataclasses import fields
+from dataclasses import fields, replace
 from typing import Any
 
 from fastapi import APIRouter, Request
@@ -49,6 +54,19 @@ class SettingsPayload(BaseModel):
     """Тело запроса: {"server.host": "...", "database.password": "..."}."""
 
     settings: dict[str, Any]
+
+
+def _token_hint(token: str) -> str:
+    """Маскированный вид токена GitHub — «ghp_••••••0Dly», пусто — не задан.
+
+    Видны первые и последние четыре символа, середина скрыта: так в диалоге
+    настроек видно, что токен сохранён и какой именно, а целиком секрет
+    не покидает config.ini (маска как у самого GitHub).
+    """
+    token = (token or "").strip()
+    if len(token) < 12:
+        return ""  # короткое значение не показываем вовсе
+    return f"{token[:4]}••••••{token[-4:]}"
 
 
 def _convert_update(key: str, field_name: str, value: Any):
@@ -104,7 +122,11 @@ def get_settings(request: Request):
     if denied is not None:
         return denied
     cfg: Config = request.app.state.config
-    return {"settings": cfg.to_dict(mask_secrets=True), "config_path": str(cfg.source_path or "")}
+    return {
+        "settings": cfg.to_dict(mask_secrets=True),
+        "config_path": str(cfg.source_path or ""),
+        "github_token_hint": _token_hint(cfg.github_token),
+    }
 
 
 @router.put("")
@@ -182,4 +204,38 @@ def put_settings(payload: SettingsPayload, request: Request):
         "settings": candidate.to_dict(mask_secrets=True),
         "database": db_state,
         "note": note,
+        "github_token_hint": _token_hint(candidate.github_token),
+    }
+
+
+@router.delete("/token")
+def delete_token(request: Request):
+    """Убрать сохранённый токен GitHub (шаг 5.1; настройки — администратор).
+
+    Пустое поле в PUT означает «оставить прежний», поэтому явное удаление —
+    отдельное действие: токен стирается из config.ini и из памяти
+    приложения сразу, без перезапуска.
+    """
+    denied = admin_required(request)
+    if denied is not None:
+        return denied
+    cfg: Config = request.app.state.config
+    if not cfg.github_token.strip():
+        return JSONResponse(
+            status_code=409, content={"detail": "Токен GitHub не задан."}
+        )
+    candidate = replace(cfg, github_token="")
+    try:
+        save_config(candidate.source_path, candidate)
+    except OSError as exc:
+        return JSONResponse(
+            status_code=500,
+            content={"detail": f"Не удалось записать файл настройки: {exc}"},
+        )
+    request.app.state.config = candidate
+    return {
+        "settings": candidate.to_dict(mask_secrets=True),
+        "github_token_hint": "",
+        "note": "Токен GitHub убран: приватные репозитории станут недоступны, "
+                "а лимит запросов без токена — 60 в час.",
     }

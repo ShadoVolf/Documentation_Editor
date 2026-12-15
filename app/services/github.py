@@ -13,18 +13,24 @@
   клиент возвращает ошибку, импорт пропускает такой файл);
 * получение задач (issues) —
   `GET /repos/{owner}/{repo}/issues?state=all` — открытые и закрытые
-  страницы по 100 штук; запросы на слияние отфильтровываются.
+  страницы по 100 штук; запросы на слияние отфильтровываются;
+* получение веток репозитория —
+  `GET /repos/{owner}/{repo}/branches` — имена для подсказки в диалоге
+  источника, страницы по 100 штук.
 
 Ограничения, которые клиент обрабатывает сам (раздел 8.2):
 
 * лимит запросов (60/час без токена, 5 000/час с токеном): при ответе
   403/429 читается заголовок `X-RateLimit-Reset`, клиент ждёт до
-  времени сброса и повторяет запрос — не более трёх ожиданий, затем
-  понятная ошибка;
+  времени сброса и повторяет запрос — не более трёх ожиданий; без
+  токена ожидание дольше минуты не выполняется — сразу понятная
+  ошибка с советом задать токен;
 * ошибки сети и тайм-аут (по умолчанию 20 секунд из config.ini):
   до трёх повторов с паузой;
 * коды 404/401/403 переводятся в сообщения на русском языке
-  («репозиторий не найден», «нет прав доступа», «токен отклонён»).
+  («репозиторий не найден», «нет прав доступа», «токен отклонён»);
+  сообщение 404 называет репозиторий и ветку запроса — так проще
+  найти опечатку в имени ветки.
 
 Токен передаётся только в заголовке `Authorization` и нигде не
 сохраняется. Заголовки запроса: `Authorization` (при заданном токене),
@@ -63,6 +69,14 @@ MAX_RATE_WAIT = 3700
 
 # Граница чтения задач (issues): не более 10 страниц по 100 штук.
 MAX_ISSUE_PAGES = 10
+
+# Граница чтения веток: не более 10 страниц по 100 штук (как у задач).
+MAX_BRANCH_PAGES = 10
+
+# Без токена лимит запросов — 60 в час, и сброс наступает не скоро.
+# Часовое ожидание в диалоге источника бессмысленно: если до сброса
+# больше минуты, клиент советует задать токен (5 000 запросов в час).
+MAX_UNAUTH_RATE_WAIT = 60
 
 
 class GitHubError(Exception):
@@ -142,13 +156,18 @@ class GitHubClient:
     def _request(
         self, method: str, path: str, *, accept: str | None = None,
         params: dict | None = None, json: dict | None = None,
+        context: str = "",
     ) -> httpx.Response:
         """Запрос с повторами: лимит запросов и ошибки сети.
 
         При 403/429 с исчерпанным лимитом (`X-RateLimit-Remaining = 0`
         или код 429) клиент ждёт до `X-RateLimit-Reset` и повторяет
-        запрос; не более трёх ожиданий. Ошибки сети повторяются
-        с паузой до трёх раз. Остальные коды переводятся в GitHubError.
+        запрос; не более трёх ожиданий. Без токена длинное ожидание не
+        выполняется — сразу ошибка с советом задать токен: лимит
+        60 запросов в час сбрасывается медленно, и ждать в диалоге
+        источника дольше минуты бессмысленно. Ошибки сети повторяются
+        с паузой до трёх раз. Остальные коды переводятся в GitHubError;
+        сообщение 404 включает `context` — репозиторий и ветку запроса.
         """
         headers = {"Accept": accept} if accept else None
         rate_waits = 0
@@ -188,6 +207,13 @@ class GitHubClient:
                             "Повторите позже.",
                             status=429,
                         )
+                    if not self._token and wait > MAX_UNAUTH_RATE_WAIT:
+                        raise GitHubError(
+                            "Превышен лимит запросов GitHub без токена (60 в час). "
+                            "Задайте github.token в настройках: с токеном лимит "
+                            "5 000 запросов в час, и ожидание сброса не понадобится.",
+                            status=429,
+                        )
                     rate_waits += 1
                     self._sleep(wait)
                     continue
@@ -199,9 +225,12 @@ class GitHubClient:
                     )
                 raise _http_error(response)
             if response.status_code == 404:
+                where = f" ({context})" if context else ""
                 raise GitHubError(
-                    "Репозиторий, ветка или файл не найдены. Проверьте владельца, "
-                    "имя репозитория, ветку и папку источника.",
+                    f"Репозиторий, ветка или файл не найдены{where}. Проверьте "
+                    "владельца, имя репозитория, ветку и папку источника; имя "
+                    "ветки вводится как на GitHub, посимвольно, включая регистр "
+                    "букв (Main_test и main_test — разные ветки).",
                     status=404,
                 )
             if response.status_code in (401, 403):
@@ -232,7 +261,10 @@ class GitHubClient:
         owner, repo = _clean_segment(owner), _clean_segment(repo)
         branch = _clean_branch(branch)
         url = f"/repos/{owner}/{repo}/git/trees/{quote(branch, safe='')}"
-        response = self._request("GET", url, params={"recursive": "1"})
+        response = self._request(
+            "GET", url, params={"recursive": "1"},
+            context=f"{owner}/{repo}, ветка {branch}",
+        )
         payload = response.json()
         entries = _parse_tree(payload)
         truncated = bool(payload.get("truncated"))
@@ -258,7 +290,10 @@ class GitHubClient:
         if depth > _MAX_TREE_DEPTH:
             return
         url = f"/repos/{owner}/{repo}/git/trees/{quote(folder.sha, safe='')}"
-        response = self._request("GET", url, params={"recursive": "1"})
+        response = self._request(
+            "GET", url, params={"recursive": "1"},
+            context=f"{owner}/{repo}, дерево папки {folder.path}",
+        )
         payload = response.json()
         for entry in _parse_tree(payload):
             if not entry.is_dir:
@@ -290,7 +325,9 @@ class GitHubClient:
         quoted = quote(path.lstrip("/"), safe="/")
         url = f"/repos/{owner}/{repo}/contents/{quoted}"
         response = self._request(
-            "GET", url, params={"ref": branch}, accept="application/vnd.github.raw+json"
+            "GET", url, params={"ref": branch},
+            accept="application/vnd.github.raw+json",
+            context=f"{owner}/{repo}, ветка {branch}, файл {path}",
         )
         return response.content
 
@@ -298,7 +335,8 @@ class GitHubClient:
         """Релизы репозитория (шаг 9.4): тег, название, дата, описание."""
         owner, repo = _clean_segment(owner), _clean_segment(repo)
         response = self._request(
-            "GET", f"/repos/{owner}/{repo}/releases", params={"per_page": 100}
+            "GET", f"/repos/{owner}/{repo}/releases", params={"per_page": 100},
+            context=f"{owner}/{repo}",
         )
         releases = []
         for item in response.json():
@@ -332,6 +370,7 @@ class GitHubClient:
             response = self._request(
                 "GET", f"/repos/{owner}/{repo}/issues",
                 params={"state": state, "per_page": 100, "page": page},
+                context=f"{owner}/{repo}",
             )
             try:
                 items = response.json()
@@ -368,12 +407,53 @@ class GitHubClient:
                 break
         return issues
 
+    def list_branches(self, owner: str, repo: str) -> list[str]:
+        """Имена веток репозитория — подсказка для поля «Ветка» (шаг 5.1).
+
+        Страницы читаются по 100 штук до конца списка (`MAX_BRANCH_PAGES`
+        страниц — граница, чтобы не зациклиться), как у задач. Возвращаются
+        только имена: список подставляется в подсказку диалога источника,
+        чтобы имя ветки совпадало с GitHub посимвольно, включая регистр
+        (Main_test и main_test — разные ветки).
+        """
+        owner, repo = _clean_segment(owner), _clean_segment(repo)
+        branches: list[str] = []
+        for page in range(1, MAX_BRANCH_PAGES + 1):
+            response = self._request(
+                "GET", f"/repos/{owner}/{repo}/branches",
+                params={"per_page": 100, "page": page},
+                context=f"{owner}/{repo}",
+            )
+            try:
+                items = response.json()
+            except ValueError as exc:
+                # тело не JSON: страницу прокси или HTML-ошибку вместо ответа
+                raise GitHubError(
+                    "GitHub вернул ответ в неожиданном формате: тело без JSON "
+                    "вместо списка веток. Повторите позже.",
+                    status=502,
+                ) from exc
+            if not isinstance(items, list):
+                raise GitHubError(
+                    "GitHub вернул неожиданный формат списка веток. Повторите позже.",
+                    status=502,
+                )
+            for item in items:
+                name = str(item.get("name") or "").strip() if isinstance(item, dict) else ""
+                if name:
+                    branches.append(name)
+            if len(items) < 100:
+                break
+        return branches
+
     def get_branch_commit(self, owner: str, repo: str, branch: str) -> str:
         """SHA последнего коммита ветки (контрольная сумма источника, 5.5)."""
         owner, repo = _clean_segment(owner), _clean_segment(repo)
         branch = _clean_branch(branch)
         url = f"/repos/{owner}/{repo}/commits/{quote(branch, safe='')}"
-        response = self._request("GET", url)
+        response = self._request(
+            "GET", url, context=f"{owner}/{repo}, ветка {branch}",
+        )
         sha = response.json().get("sha")
         if not sha:
             raise GitHubError("GitHub не вернул коммит ветки.", status=502)
@@ -390,7 +470,10 @@ class GitHubClient:
         quoted = quote(path.lstrip("/"), safe="/")
         url = f"/repos/{owner}/{repo}/contents/{quoted}"
         try:
-            response = self._request("GET", url, params={"ref": branch})
+            response = self._request(
+                "GET", url, params={"ref": branch},
+                context=f"{owner}/{repo}, ветка {branch}, файл {path}",
+            )
         except GitHubError as exc:
             if exc.status == 404:
                 return None
@@ -421,7 +504,10 @@ class GitHubClient:
         if sha:
             body["sha"] = sha
         try:
-            response = self._request("PUT", url, json=body)
+            response = self._request(
+                "PUT", url, json=body,
+                context=f"{owner}/{repo}, ветка {branch}, файл {path}",
+            )
         except GitHubError as exc:
             if exc.status == 409:
                 raise GitHubError(
@@ -526,9 +612,11 @@ __all__ = [
     "API_VERSION",
     "GitHubClient",
     "GitHubError",
+    "MAX_BRANCH_PAGES",
     "MAX_FILE_SIZE",
     "MAX_ISSUE_PAGES",
     "MAX_RETRIES",
+    "MAX_UNAUTH_RATE_WAIT",
     "TreeEntry",
     "USER_AGENT",
     "client_for",

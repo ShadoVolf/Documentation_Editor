@@ -6,9 +6,12 @@
 // в config.ini в разделе [changes] (параметр mode), сохраняется
 // через PUT /api/settings.
 //
-// Токен GitHub (шаг 5.1): нужен только для приватных репозиториев;
-// хранится в config.ini ([github] token) и не возвращается ответами
-// API. Пустое поле при сохранении означает «оставить прежний токен».
+// Токен GitHub (шаг 5.1): нужен для приватных репозиториев; с токеном
+// лимит запросов GitHub — 5 000 в час вместо 60. Хранится в config.ini
+// ([github] token) и не возвращается ответами API целиком: сохранённый
+// токен виден маской «ghp_••••••0Dly» (первые и последние символы),
+// а убирается кнопкой «Убрать токен». Пустое поле при сохранении
+// означает «оставить прежний токен».
 //
 // Проверка SSL-сертификата GitHub ([github] verify_ssl): включена по
 // умолчанию; снимается галочкой в сетях с подменённым сертификатом
@@ -33,6 +36,13 @@ export function openSettings() {
   const tokenInput = el("input", {
     class: "editor-input", type: "password", placeholder: "токен не задан",
     autocomplete: "off",
+  });
+  // Статус сохранённого токена: маска вида «ghp_••••••0Dly» — видно,
+  // что токен сохранён и какой именно, не раскрывая секрет целиком.
+  const tokenStatus = el("div", { class: "source-hint", text: "Токен не задан." });
+  const removeTokenButton = el("button", {
+    class: "btn", type: "button", text: "Убрать токен", hidden: true,
+    onClick: removeToken,
   });
   const sslCheckbox = el("input", { type: "checkbox", id: "settings-github-ssl" });
   const authCheckbox = el("input", { type: "checkbox", id: "settings-auth" });
@@ -80,6 +90,7 @@ export function openSettings() {
       el("label", {}, [
         el("span", { text: "Токен доступа (для приватных репозиториев)" }),
         tokenInput,
+        tokenStatus,
       ]),
     ]),
     el("div", { class: "radio-group" }, [
@@ -98,9 +109,11 @@ export function openSettings() {
     ]),
     el("p", {
       class: "tree-empty",
-      text: "Токен нужен только для приватных репозиториев (право чтения содержимого). "
-        + "Хранится в локальном config.ini и не показывается в ответах API. "
-        + "Публичные репозитории работают без токена. Пустое поле — прежний токен сохраняется.",
+      text: "Токен нужен для приватных репозиториев; с ним и публичные "
+        + "работают надёжнее — лимит запросов 5 000 в час вместо 60. "
+        + "Хранится в локальном config.ini, в настройках виден маской "
+        + "(например, ghp_••••••0Dly). Пустое поле при сохранении — прежний "
+        + "токен не меняется; кнопка «Убрать токен» удаляет его.",
     }),
     el("h4", { text: "Общий сервер и вход по паролю:" }),
     el("div", { class: "radio-group" }, [
@@ -138,7 +151,7 @@ export function openSettings() {
     }),
     message,
   );
-  footer.append(saveButton, el("button", {
+  footer.append(saveButton, removeTokenButton, el("button", {
     type: "button", text: "Закрыть", onClick: () => backdrop.remove(),
   }));
   document.body.appendChild(backdrop);
@@ -149,21 +162,52 @@ export function openSettings() {
   load().catch((error) => { message.textContent = error.message; });
 
   async function load() {
-    const { settings } = await api.settings();
+    const data = await api.settings();
+    const settings = data.settings;
     loaded = settings;
     const mode = settings["changes.mode"] === "auto" ? "auto" : "confirm";
     confirmRadio.checked = mode === "confirm";
     autoRadio.checked = mode === "auto";
-    // Токен скрыт на сервере: «***» означает, что он задан; значение
-    // в поле не подставляется, чтобы не вынести секрет в страницу.
-    tokenInput.placeholder = settings["github.token"]
-      ? "токен задан (введите новый, чтобы заменить)"
-      : "токен не задан";
+    // Токен скрыт на сервере: видна только маска «ghp_••••••0Dly»
+    // (github_token_hint); значение в поле не подставляется, чтобы
+    // не вынести секрет в страницу.
+    applyTokenStatus(data.github_token_hint || "");
     sslCheckbox.checked = settings["github.verify_ssl"] !== false;
     authCheckbox.checked = settings["auth.enabled"] === true;
     hoursInput.value = settings["auth.session_hours"] ?? "";
     hostInput.value = settings["server.host"] || "";
     portInput.value = settings["server.port"] ?? "";
+  }
+
+  /** Показать состояние сохранённого токена: маска или «не задан». */
+  function applyTokenStatus(hint) {
+    tokenStatus.textContent = hint
+      ? `Сохранён токен ${hint} — введите новый, чтобы заменить.`
+      : "Токен не задан.";
+    tokenInput.placeholder = hint
+      ? "токен задан (введите новый, чтобы заменить)"
+      : "токен не задан";
+    removeTokenButton.hidden = !hint;
+  }
+
+  async function removeToken() {
+    message.textContent = "";
+    const yes = await confirmBox(
+      "Убрать сохранённый токен GitHub? Приватные репозитории станут "
+      + "недоступны, а лимит запросов без токена — 60 в час.",
+      { title: "Убрать токен" },
+    );
+    if (!yes) return;
+    removeTokenButton.disabled = true;
+    try {
+      const result = await api.removeGithubToken();
+      tokenInput.value = "";
+      applyTokenStatus(result.github_token_hint || "");
+    } catch (error) {
+      message.textContent = error.message;
+    } finally {
+      removeTokenButton.disabled = false;
+    }
   }
 
   async function save() {

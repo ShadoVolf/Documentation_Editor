@@ -510,6 +510,8 @@ class TestSourcesContracts:
             "/api/jobs/${jobId}",
             "/api/programs/${programId}/conflicts",
             "/api/conflicts/${docId}/resolve",
+            "/api/github/branches",        # подсказка имён веток (шаг 5.1)
+            "/api/settings/token",         # удаление токена GitHub
         ]:
             assert fragment in api_js, fragment
 
@@ -519,6 +521,11 @@ class TestSourcesContracts:
         assert "github.token" in settings
         assert "type: \"password\"" in settings
         assert "токен задан" in settings          # состояние скрыто, значение не подставляется
+        # Сохранённый токен виден маской, убрать — отдельной кнопкой.
+        assert "github_token_hint" in settings
+        assert "Сохранён токен" in settings
+        assert "Убрать токен" in settings
+        assert "removeGithubToken" in settings
 
 
 class TestSetupWizard:

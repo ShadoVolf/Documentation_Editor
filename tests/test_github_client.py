@@ -5,9 +5,11 @@
 `httpx.MockTransport` — доступа в интернет тесты не требуют.
 
 Проверяются: дерево репозитория, обрезанное дерево (дочитка папок
-по sha), raw-содержимое файла, коммит ветки, заголовки запроса
+по sha), raw-содержимое файла, коммит ветки, список веток (подсказка
+для диалога источника), заголовки запроса
 (Authorization, User-Agent, версия API), лимит запросов (ожидание
-до X-RateLimit-Reset и повтор не более трёх раз), ошибки сети,
+до X-RateLimit-Reset и повтор не более трёх раз; без токена долгое
+ожидание не выполняется — совет задать токен), ошибки сети,
 коды 404/401/403/403+too_large и ветка с косой чертой.
 """
 from __future__ import annotations
@@ -139,6 +141,20 @@ class TestTree:
         assert exc_info.value.status == 404
         assert "не найдены" in str(exc_info.value)
 
+    def test_404_message_names_repo_and_branch(self, fake):
+        """404 называет репозиторий и ветку запроса — опечатку видно сразу."""
+        fake.on(
+            "GET", "/repos/example/docs/git/trees/main%2Ftypo",
+            {"status": 404, "json": FIXTURES["not_found_404"]},
+        )
+        with fake.client() as client:
+            with pytest.raises(GitHubError) as exc_info:
+                client.get_tree("example", "docs", "main/typo")
+        message = str(exc_info.value)
+        assert "example/docs" in message
+        assert "main/typo" in message
+        assert "регистр" in message  # Main_test и main_test — разные ветки
+
 
 class TestFileAndCommit:
     def test_raw_content_and_headers(self, fake):
@@ -265,6 +281,73 @@ class TestRateLimit:
                 client.get_file("example", "docs", "README.md", "main")
         assert exc_info.value.status == 429
         assert sleeps == []
+
+    def test_unauthenticated_long_wait_advises_token(self, fake):
+        """Без токена долгое ожидание сброса не выполняется — совет задать токен.
+
+        Лимит без токена — 60 запросов в час, сброс наступает не скоро:
+        ждать в диалоге источника бессмысленно, ошибка подсказывает
+        задать github.token (с ним лимит 5 000 запросов в час).
+        """
+        fake.on(
+            "GET", "/repos/example/docs/contents/README.md",
+            {
+                "status": 403,
+                "json": FIXTURES["rate_limit_403"],
+                "headers": {"x-ratelimit-remaining": "0", "x-ratelimit-reset": "1600"},
+            },
+        )
+        sleeps: list[float] = []
+        with fake.client(sleeper=sleeps.append, now=lambda: 1000.0) as client:
+            with pytest.raises(GitHubError) as exc_info:
+                client.get_file("example", "docs", "README.md", "main")
+        assert exc_info.value.status == 429
+        assert "токен" in str(exc_info.value)
+        assert sleeps == []  # долгого ожидания не было
+        assert len(fake.calls) == 1
+
+
+class TestBranches:
+    def test_list_branches_names(self, fake):
+        """Ветки репозитория — имена для подсказки в диалоге источника."""
+        fake.on("GET", "/repos/example/docs/branches", {"json": [
+            {"name": "main", "commit": {"sha": "a" * 40}},
+            {"name": "feature/stage-5", "commit": {"sha": "b" * 40}},
+            {"name": "Main_test", "commit": {"sha": "c" * 40}},
+        ]})
+        with fake.client() as client:
+            names = client.list_branches("example", "docs")
+        assert names == ["main", "feature/stage-5", "Main_test"]
+
+    def test_list_branches_paginated(self, fake):
+        """Ветки читаются постранично, пока страница не вернёт меньше ста."""
+        first_page = [{"name": f"b{i:03d}", "commit": {}} for i in range(100)]
+        last_page = [{"name": "main", "commit": {}}]
+        fake.on(
+            "GET", "/repos/example/docs/branches",
+            {"json": first_page}, {"json": last_page},
+        )
+        with fake.client() as client:
+            names = client.list_branches("example", "docs")
+        assert len(names) == 101
+        assert names[0] == "b000" and names[-1] == "main"
+
+    def test_list_branches_bad_body(self, fake):
+        """Тело без JSON или не список — понятная ошибка, а не падение."""
+        fake.on("GET", "/repos/example/docs/branches", {"content": b"<html>proxy</html>"})
+        with fake.client() as client:
+            with pytest.raises(GitHubError) as exc_info:
+                client.list_branches("example", "docs")
+        assert exc_info.value.status == 502
+
+    def test_list_branches_repo_not_found(self, fake):
+        """Несуществующий репозиторий — 404 с именем репозитория."""
+        fake.on("GET", "/repos/example/missing/branches", {"status": 404, "json": FIXTURES["not_found_404"]})
+        with fake.client() as client:
+            with pytest.raises(GitHubError) as exc_info:
+                client.list_branches("example", "missing")
+        assert exc_info.value.status == 404
+        assert "example/missing" in str(exc_info.value)
 
 
 class TestNetwork:

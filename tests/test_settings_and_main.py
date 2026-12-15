@@ -41,6 +41,29 @@ class TestGetSettings:
         assert settings["server.port"] == 8097
         assert settings["database.password"] == ""  # пустой пароль не маскируется
         assert settings["github.token"] == ""
+        assert data["github_token_hint"] == ""  # токен не задан — маски нет
+
+    def test_saved_token_visible_by_mask(self, client):
+        """Сохранённый токен виден маской: первые и последние символы.
+
+        По маске в диалоге настроек видно, что токен сохранён и какой
+        именно; целиком токен не возвращается.
+        """
+        client.put(
+            "/api/settings",
+            json={"settings": {"github.token": "ghp_PFyy0000000000000Dly"}},
+        )
+        response = client.get("/api/settings")
+        data = response.json()
+        assert data["settings"]["github.token"] == "***"
+        assert data["github_token_hint"] == "ghp_••••••0Dly"
+
+    def test_short_token_has_no_mask(self, client):
+        """Короткое значение не показывается даже маской."""
+        client.put("/api/settings", json={"settings": {"github.token": "short"}})
+        data = client.get("/api/settings").json()
+        assert data["settings"]["github.token"] == "***"
+        assert data["github_token_hint"] == ""
 
 
 class TestPutSettings:
@@ -101,6 +124,36 @@ class TestPutSettings:
         parser = configparser.ConfigParser()
         parser.read(config_path, encoding="utf-8")
         assert parser.get("database", "password") == "пароль123"
+
+
+class TestDeleteToken:
+    def test_removes_saved_token(self, app_with_config, client):
+        """DELETE /api/settings/token стирает токен сразу, без перезапуска."""
+        _, config_path = app_with_config
+        client.put(
+            "/api/settings",
+            json={"settings": {"github.token": "ghp_PFyy0000000000000Dly"}},
+        )
+        assert client.get("/api/settings").json()["github_token_hint"] == "ghp_••••••0Dly"
+
+        response = client.delete("/api/settings/token")
+        assert response.status_code == 200
+        data = response.json()
+        assert data["settings"]["github.token"] == ""
+        assert data["github_token_hint"] == ""
+
+        # Токена больше нет ни на диске, ни в настройках приложения.
+        parser = configparser.ConfigParser()
+        parser.read(config_path, encoding="utf-8")
+        assert parser.get("github", "token") == ""
+        after = client.get("/api/settings").json()
+        assert after["settings"]["github.token"] == ""
+        assert after["github_token_hint"] == ""
+
+    def test_delete_without_token_conflict(self, client):
+        response = client.delete("/api/settings/token")
+        assert response.status_code == 409
+        assert "не задан" in response.json()["detail"]
 
 
 # ======================================================================

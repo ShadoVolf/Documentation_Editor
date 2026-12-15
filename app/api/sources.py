@@ -3,6 +3,8 @@
 Обработчики раздела 6 плана:
 
 * `GET /api/programs/{id}/sources` — источники программы;
+* `GET /api/github/branches` — ветки репозитория для подсказки
+  в диалоге источника;
 * `POST /api/programs/{id}/sources`, `PUT /api/sources/{id}`,
   `DELETE /api/sources/{id}` — добавление, изменение, удаление;
 * `POST /api/sources/{id}/preview` — файлы с состоянием «новый»,
@@ -96,6 +98,27 @@ def _program_or_404(program_id: int) -> JSONResponse | None:
 def list_sources(program_id: int):
     """Источники технической документации программы."""
     return {"sources": sources_service.list_sources(program_id)}
+
+
+@router.get("/github/branches")
+def github_branches(request: Request, owner: str = "", repo: str = ""):
+    """Ветки репозитория для подсказки в диалоге источника (шаг 5.1).
+
+    Имена подставляются в подсказку поля «Ветка», чтобы имя совпадало
+    с GitHub посимвольно, включая регистр букв. Ошибки GitHub (нет
+    доступа, лимит запросов) передаются с понятными сообщениями.
+    """
+    try:
+        fields = sources_service.validate_source_fields(
+            owner=owner, repo=repo, branch="main", path="", include="*.md"
+        )
+    except sources_service.SourceError as exc:
+        return _error(exc.status, str(exc))
+    try:
+        with _github(request) as client:
+            return {"branches": client.list_branches(fields["owner"], fields["repo"])}
+    except GitHubError as exc:
+        return _error(exc.status, str(exc))
 
 
 @router.post("/programs/{program_id}/sources")

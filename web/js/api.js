@@ -126,6 +126,7 @@ export const api = {
   settings: () => request("GET", "/api/settings"),
   saveSettings: (settings) =>
     request("PUT", "/api/settings", { body: { settings } }),
+  removeGithubToken: () => request("DELETE", "/api/settings/token"),
 
   // Мастер первого запуска (шаг 6.2): проверка соединения и
   // сохранение параметров подключения в config.ini.
@@ -146,6 +147,8 @@ export const api = {
   // Источники документации и импорт из GitHub (шаги 5.1–5.5).
   programSources: (programId) =>
     request("GET", `/api/programs/${programId}/sources`),
+  githubBranches: (owner, repo) =>
+    request("GET", "/api/github/branches", { params: { owner, repo } }),
   addSource: (programId, payload) =>
     request("POST", `/api/programs/${programId}/sources`, { body: payload }),
   updateSource: (sourceId, payload) =>

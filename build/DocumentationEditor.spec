@@ -9,11 +9,46 @@
 #
 # Результат: dist/DocumentationEditor.exe
 
+import importlib
 import os
 
 from PyInstaller.utils.hooks import collect_submodules
 
 block_cipher = None
+
+# Проверка окружения перед Analysis. PyInstaller не прерывает сборку, если
+# импортируемых модулей в окружении нет: он пишет предупреждения в
+# warn-DocumentationEditor.txt (который обычно никто не открывает) и
+# «успешно» собирает exe из одного интерпретатора — ~10 МБ вместо ~27,
+# падающий при запуске с ModuleNotFoundError: No module named 'uvicorn'.
+# Так получался неработающий exe, когда pip install выполнялся в другом
+# окружении или вовсе не выполнялся. Поэтому каждый нужный пакет
+# импортируется здесь, при разборе спецификации: сборка останавливается
+# с понятной ошибкой и списком пакетов вместо тихой порчи результата.
+# Модуль — имя для импорта, пакет — имя для pip.
+REQUIRED_PACKAGES = {
+    "fastapi": "fastapi",
+    "uvicorn": "uvicorn[standard]",
+    "sqlalchemy": "sqlalchemy",
+    "pymysql": "pymysql",
+    "cryptography": "cryptography",
+    "httpx": "httpx",
+    "multipart": "python-multipart",
+}
+_missing = []
+for _module, _package in REQUIRED_PACKAGES.items():
+    try:
+        importlib.import_module(_module)
+    except ImportError:
+        _missing.append(f"{_module} (pip install {_package})")
+if _missing:
+    raise SystemExit(
+        "Сборка остановлена: в этом окружении Python нет пакетов:\n"
+        + "".join(f"  - {name}\n" for name in _missing)
+        + "\nУстановите зависимости и повторите сборку:\n"
+        "  pip install -r requirements-lock.txt\n"
+        "  pyinstaller build/DocumentationEditor.spec --noconfirm"
+    )
 
 # PyInstaller задаёт SPECPATH — каталог, где лежит файл спецификации.
 # Корень проекта — на один уровень выше каталога build/.

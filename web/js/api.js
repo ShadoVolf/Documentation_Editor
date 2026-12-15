@@ -155,10 +155,14 @@ export const api = {
     request("PUT", `/api/sources/${sourceId}`, { body: payload }),
   deleteSource: (sourceId) =>
     request("DELETE", `/api/sources/${sourceId}`),
-  previewSource: (sourceId) =>
-    request("POST", `/api/sources/${sourceId}/preview`, { body: {} }),
-  importSource: (sourceId, paths) =>
-    request("POST", `/api/sources/${sourceId}/import`, { body: { Paths: paths } }),
+  // kind — вид документации, в который импортируются файлы (tech/user):
+  // по нему считаются состояния при просмотре и создаётся статья.
+  previewSource: (sourceId, kind) =>
+    request("POST", `/api/sources/${sourceId}/preview?kind=${kind || "tech"}`, { body: {} }),
+  importSource: (sourceId, paths, kind) =>
+    request("POST", `/api/sources/${sourceId}/import`, {
+      body: { Paths: paths, Kind: kind || "tech" },
+    }),
   job: (jobId) => request("GET", `/api/jobs/${jobId}`),
   programConflicts: (programId) =>
     request("GET", `/api/programs/${programId}/conflicts`),

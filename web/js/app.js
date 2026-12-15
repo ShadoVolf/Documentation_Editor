@@ -8,7 +8,7 @@
 
 import { api } from "./api.js";
 import { openChangesPanel, openDraftsDialog } from "./changes.js";
-import { el } from "./dom.js";
+import { confirmBox, el } from "./dom.js";
 import { openEditor } from "./editor.js";
 import { openHistory } from "./history.js";
 import { openExport } from "./export.js";
@@ -43,6 +43,7 @@ const elements = {
   searchInput: document.getElementById("search-input"),
   refreshButton: document.getElementById("refresh-button"),
   editButton: document.getElementById("edit-button"),
+  moveButton: document.getElementById("move-button"),
   newButton: document.getElementById("new-button"),
   historyButton: document.getElementById("history-button"),
   exportButton: document.getElementById("export-button"),
@@ -345,6 +346,14 @@ elements.refreshButton.addEventListener("click", () => {
   loadTree().catch((error) => showStatusError(error.message));
 });
 
+// Переключатель вида документации в панели инструментов отмечает
+// текущий вид статьи (после переноса статьи в другой вид).
+function syncKindSwitch() {
+  for (const radio of elements.kindSwitch.querySelectorAll("input[name=kind]")) {
+    radio.checked = radio.value === state.kind;
+  }
+}
+
 elements.editButton.addEventListener("click", () => {
   if (!state.card) return;
   openEditorSingle({
@@ -352,6 +361,10 @@ elements.editButton.addEventListener("click", () => {
     card: state.card,
     onSaved: async (card) => {
       state.card = card;
+      // Смена вида в редакторе переносит статью: дерево переключается
+      // на её новый вид, иначе статья исчезает из показанного списка.
+      state.kind = card.Kind;
+      syncKindSwitch();
       renderArticle(elements.viewPane, card);
       loadTree();
       writeLocation();
@@ -368,6 +381,43 @@ elements.editButton.addEventListener("click", () => {
   });
 });
 
+// Перенос статьи в другой вид документации (техническая ↔
+// пользовательская) без открытия редактора: смена Kind с сохранением
+// всех полей и записи в историю. Занятый Slug в целевом виде —
+// понятная ошибка, содержимое статьи не затрагивается.
+elements.moveButton.addEventListener("click", async () => {
+  if (!state.card) return;
+  const card = state.card;
+  const target = card.Kind === "tech" ? "user" : "tech";
+  const targetTitle = target === "tech" ? "техническую" : "пользовательскую";
+  const currentTitle = card.Kind === "tech" ? "технической" : "пользовательской";
+  const yes = await confirmBox(
+    `Перенести статью «${card.Title}» из ${currentTitle} в ${targetTitle} документацию? `
+    + "Slug и содержимое не меняются; в истории статьи появится запись о переносе.",
+    { title: "Перенос статьи" },
+  );
+  if (!yes) return;
+  try {
+    const moved = await api.updateDoc(card.ID, {
+      Kind: target,
+      Section: card.Section,
+      Title: card.Title,
+      Content: card.Content,
+      SortOrder: card.SortOrder || 0,
+      BaseRevID: card.Revision ? card.Revision.ID : null,
+    });
+    state.card = moved;
+    state.kind = moved.Kind;
+    syncKindSwitch();
+    renderArticle(elements.viewPane, moved);
+    await loadTree({ keepSelection: false });
+    markSelected(moved.ID);
+    writeLocation();
+  } catch (error) {
+    showStatusError(error.message);
+  }
+});
+
 elements.newButton.addEventListener("click", () => {
   openEditorSingle({
     mode: "new",
@@ -375,6 +425,10 @@ elements.newButton.addEventListener("click", () => {
     kind: state.kind,
     onSaved: async (card) => {
       state.card = card;
+      // Вид новой статьи мог быть изменён в редакторе — дерево
+      // переключается на её вид.
+      state.kind = card.Kind;
+      syncKindSwitch();
       renderArticle(elements.viewPane, card);
       loadTree();
       writeLocation();
@@ -558,9 +612,7 @@ async function boot() {
   }
 
   const docId = readLocation();
-  for (const radio of elements.kindSwitch.querySelectorAll("input[name=kind]")) {
-    radio.checked = radio.value === state.kind;
-  }
+  syncKindSwitch();
   await loadPrograms();
   await loadTree();
   refreshChangesBadge();

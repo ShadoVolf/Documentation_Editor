@@ -349,6 +349,23 @@ class TestExtraCoverage:
         assert response.status_code == 409
         assert response.json()["conflict"] is None
 
+    def test_move_between_kinds(self, client):
+        """Перенос статьи в другой вид: PUT с другим Kind переносит
+        статью (кнопка «Перенести…»), ревизия записывается в историю."""
+        created = create_doc(client, Slug="move/me", Kind="tech", Title="Переносимая")
+        response = client.put(f"/api/docs/{created['ID']}", headers=XRW, json={
+            "Kind": "user", "Section": "Общее", "Title": "Переносимая",
+            "Content": "текст", "SortOrder": 0, "BaseRevID": created["Revision"]["ID"],
+        })
+        assert response.status_code == 200, response.text
+        card = response.json()
+        assert card["Kind"] == "user"
+        assert card["Revision"]["RevNo"] == 2          # перенос — в истории
+        # статья одна и теперь пользовательская
+        kinds = [doc["Kind"] for doc in client.get("/api/docs").json()["docs"]
+                 if doc["Slug"] == "move/me"]
+        assert kinds == ["user"]
+
     def test_kind_change_conflict_409(self, client):
         """Смена вида документации на занятый Slug — 409, текст не меняется."""
         create_doc(client, Slug="dup/slug", Kind="user", Title="Пользовательская")

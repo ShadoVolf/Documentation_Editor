@@ -167,26 +167,29 @@ def wait_job(client, job_id: str) -> dict:
     pytest.fail("Задание импорта не завершилось за 10 секунд")
 
 
-def run_import(client, source_id: int, paths: list[str]) -> dict:
+def run_import(client, source_id: int, paths: list[str], kind: str = "tech") -> dict:
     response = client.post(
-        f"/api/sources/{source_id}/import", headers=XRW, json={"Paths": paths}
+        f"/api/sources/{source_id}/import",
+        headers=XRW, json={"Paths": paths, "Kind": kind},
     )
     assert response.status_code == 200, response.text
     return wait_job(client, response.json()["job_id"])
 
 
-def preview(client, source_id: int) -> dict:
-    response = client.post(f"/api/sources/{source_id}/preview", headers=XRW, json={})
+def preview(client, source_id: int, kind: str = "tech") -> dict:
+    response = client.post(
+        f"/api/sources/{source_id}/preview?kind={kind}", headers=XRW, json={}
+    )
     assert response.status_code == 200, response.text
     return response.json()
 
 
-def doc_by_slug(program_id: int, slug: str) -> dict | None:
+def doc_by_slug(program_id: int, slug: str, kind: str = "tech") -> dict | None:
     return app_db.fetchone(
         "SELECT `ID`, `Kind`, `Section`, `Title`, `Slug`, `Content`, `SourceRepo`, "
         "`SourcePath`, `SourceSha` FROM `documentation` "
-        "WHERE `ProgramID` = :pid AND `Kind` = 'tech' AND `Slug` = :slug",
-        pid=program_id, slug=slug,
+        "WHERE `ProgramID` = :pid AND `Kind` = :kind AND `Slug` = :slug",
+        pid=program_id, kind=kind, slug=slug,
     )
 
 
@@ -199,11 +202,16 @@ def revisions(doc_id: int) -> list[dict]:
 
 
 def edit_doc_via_api(client, doc_id: int, content: str, title: str = "Обзор") -> None:
-    """Правка статьи в редакторе: ревизия с Origin = edit."""
-    current = client.get(f"/api/docs/{doc_id}").json()["Revision"]["ID"]
+    """Правка статьи в редакторе: ревизия с Origin = edit.
+
+    Вид документации берётся из карточки статьи — как в редакторе,
+    иначе правка молча переносила бы статью в другой вид.
+    """
+    card = client.get(f"/api/docs/{doc_id}").json()
     response = client.put(f"/api/docs/{doc_id}", headers=XRW, json={
-        "Kind": "tech", "Section": "Общее", "Title": title,
-        "Content": content, "SortOrder": 0, "BaseRevID": current,
+        "Kind": card["Kind"], "Section": card["Section"], "Title": title,
+        "Content": content, "SortOrder": card["SortOrder"],
+        "BaseRevID": card["Revision"]["ID"],
     })
     assert response.status_code == 200, response.text
 
@@ -323,6 +331,28 @@ class TestPreview:
         assert install["Slug"] == "guide/install" and install["Section"] == "guide"
         assert data["counts"]["new"] == 2
 
+    def test_preview_statuses_counted_per_kind(self, client, program_id):
+        """Состояния preview считаются по выбранному виду: файл,
+        импортированный в техническую, в пользовательской — «новый»."""
+        source = add_source(client, program_id)
+        run_import(client, source["ID"], ["docs/overview.md"])
+
+        tech = preview(client, source["ID"], kind="tech")
+        tech_overview = next(f for f in tech["files"] if f["Path"] == "docs/overview.md")
+        assert tech_overview["Status"] == "unchanged"
+
+        user = preview(client, source["ID"], kind="user")
+        user_overview = next(f for f in user["files"] if f["Path"] == "docs/overview.md")
+        assert user_overview["Status"] == "new"
+
+    def test_preview_rejects_invalid_kind(self, client, program_id):
+        source = add_source(client, program_id)
+        response = client.post(
+            f"/api/sources/{source['ID']}/preview?kind=other", headers=XRW, json={}
+        )
+        assert response.status_code == 400
+        assert "tech или user" in response.json()["detail"]
+
     def test_mask_and_folder_filtering(self, client, program_id, repo):
         repo.set("docs/notes.txt", "текст".encode("utf-8"))
         repo.set("other/readme.md", b"# Other")
@@ -355,6 +385,55 @@ class TestPreview:
 # Шаг 5.4: импорт файлов и изображений
 # ----------------------------------------------------------------------
 class TestImport:
+    def test_import_creates_user_docs(self, client, program_id, repo):
+        """Импорт в пользовательскую документацию: Kind = user, ревизия
+        импорта и поля источника — как у технической."""
+        source = add_source(client, program_id)
+        job = run_import(client, source["ID"], ["docs/overview.md"], kind="user")
+        assert job["Status"] == "done"
+        assert job["Imported"] == 1 and job["Skipped"] == 0
+
+        overview = doc_by_slug(program_id, "overview", kind="user")
+        assert overview is not None
+        assert overview["Kind"] == "user"
+        assert overview["Title"] == "Обзор"
+        assert overview["Content"] == OVERVIEW_V1
+        assert overview["SourceRepo"] == f"{OWNER}/{REPO}"
+        assert overview["SourcePath"] == "docs/overview.md"
+        assert overview["SourceSha"] == repo.sha("docs/overview.md")
+        # техническая документация не затронута
+        assert doc_by_slug(program_id, "overview", kind="tech") is None
+        # первая ревизия — импорт из GitHub
+        revs = revisions(overview["ID"])
+        assert [rev["Origin"] for rev in revs] == ["github"]
+
+    def test_same_file_in_both_kinds_is_two_docs(self, client, program_id, repo):
+        """Один файл в технической и пользовательской — две статьи:
+        повторный импорт в каждый вид не мешает другому."""
+        source = add_source(client, program_id)
+        run_import(client, source["ID"], ["docs/overview.md"])
+        job = run_import(client, source["ID"], ["docs/overview.md"], kind="user")
+        assert job["Imported"] == 1
+
+        tech = doc_by_slug(program_id, "overview", kind="tech")
+        user = doc_by_slug(program_id, "overview", kind="user")
+        assert tech is not None and user is not None
+        assert tech["ID"] != user["ID"]
+        # повторный импорт в каждый вид — «без изменений»
+        again_tech = run_import(client, source["ID"], ["docs/overview.md"])
+        again_user = run_import(client, source["ID"], ["docs/overview.md"], kind="user")
+        assert again_tech["Imported"] == 0 and again_tech["Skipped"] == 1
+        assert again_user["Imported"] == 0 and again_user["Skipped"] == 1
+
+    def test_import_rejects_invalid_kind(self, client, program_id):
+        source = add_source(client, program_id)
+        response = client.post(
+            f"/api/sources/{source['ID']}/import",
+            headers=XRW, json={"Paths": ["docs/overview.md"], "Kind": "other"},
+        )
+        assert response.status_code == 400
+        assert "tech или user" in response.json()["detail"]
+
     def test_import_creates_tech_docs_with_source_fields(self, client, program_id, repo):
         source = add_source(client, program_id)
         job = run_import(client, source["ID"], ["docs/overview.md", "docs/guide/install.md"])
@@ -554,6 +633,42 @@ class TestReimport:
 
 
 class TestConflicts:
+    def test_conflict_of_moved_doc_keeps_user_kind(self, client, program_id, repo):
+        """Перенесённая в пользовательскую статья: конфликт виден по её
+        виду, разрешение «взять из GitHub» не возвращает её в техническую."""
+        source = add_source(client, program_id)
+        run_import(client, source["ID"], ["docs/overview.md"])
+        doc_id = doc_by_slug(program_id, "overview")["ID"]
+
+        # Перенос статьи в пользовательскую документацию (кнопка
+        # «Перенести…»: PUT с другим Kind и теми же полями).
+        card = client.get(f"/api/docs/{doc_id}").json()
+        moved = client.put(f"/api/docs/{doc_id}", headers=XRW, json={
+            "Kind": "user", "Section": card["Section"], "Title": card["Title"],
+            "Content": card["Content"], "SortOrder": card["SortOrder"],
+            "BaseRevID": card["Revision"]["ID"],
+        })
+        assert moved.status_code == 200, moved.text
+        assert doc_by_slug(program_id, "overview", kind="user") is not None
+        assert doc_by_slug(program_id, "overview", kind="tech") is None
+
+        # Локальная правка и изменение файла в репозитории — конфликт.
+        edit_doc_via_api(client, doc_id, "# Обзор\n\nЛокальная правка.\n")
+        repo.set("docs/overview.md", OVERVIEW_V2.encode("utf-8"))
+        conflicts = client.get(f"/api/programs/{program_id}/conflicts").json()["conflicts"]
+        assert len(conflicts) == 1
+        assert conflicts[0]["DocID"] == doc_id
+        assert conflicts[0]["Kind"] == "user"
+
+        resolved = client.post(
+            f"/api/conflicts/{doc_id}/resolve", headers=XRW, json={"Action": "take_github"}
+        )
+        assert resolved.status_code == 200, resolved.text
+        # Статья обновлена версией из GitHub и осталась пользовательской.
+        doc = doc_by_slug(program_id, "overview", kind="user")
+        assert "резонаторов" in doc["Content"]
+        assert doc_by_slug(program_id, "overview", kind="tech") is None
+
     def test_conflict_list_and_take_github(self, client, program_id, repo):
         source = add_source(client, program_id)
         run_import(client, source["ID"], ["docs/overview.md"])

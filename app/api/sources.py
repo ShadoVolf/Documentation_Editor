@@ -7,10 +7,12 @@
   в диалоге источника;
 * `POST /api/programs/{id}/sources`, `PUT /api/sources/{id}`,
   `DELETE /api/sources/{id}` — добавление, изменение, удаление;
-* `POST /api/sources/{id}/preview` — файлы с состоянием «новый»,
-  «изменён», «без изменений» (шаг 5.3);
-* `POST /api/sources/{id}/import` — запуск импорта в фоне, возвращает
-  идентификатор задания (шаг 5.4); `GET /api/jobs/{job_id}` — ход;
+* `POST /api/sources/{id}/preview?kind=tech|user` — файлы с состоянием
+  «новый», «изменён», «без изменений» (шаг 5.3); состояния считаются
+  по статьям выбранного вида документации;
+* `POST /api/sources/{id}/import` — запуск импорта в фоне (Kind в теле —
+  вид документации: tech по умолчанию, user — пользовательская),
+  возвращает идентификатор задания (шаг 5.4); `GET /api/jobs/{job_id}` — ход;
 * `GET /api/programs/{id}/conflicts` — статьи с конфликтом версий
   (шаг 5.5); `POST /api/conflicts/{doc_id}/resolve` — «взять из
   GitHub» или «оставить локальную».
@@ -32,6 +34,7 @@ from app.api.auth import author_name
 from app.services import importer as importer_service
 from app.services import jobs as jobs_service
 from app.services import sources as sources_service
+from app.services.docs import KINDS
 from app.services.github import GitHubClient, GitHubError, client_for
 
 router = APIRouter(prefix="/api", tags=["sources"])
@@ -48,9 +51,14 @@ class SourcePayload(BaseModel):
 
 
 class ImportPayload(BaseModel):
-    """Тело POST /import: пути файлов из просмотра."""
+    """Тело POST /import: пути файлов из просмотра и вид документации.
+
+    Kind — куда импортировать: tech (по умолчанию, как раньше) или
+    user — «экспорт из GitHub в пользовательскую документацию».
+    """
 
     Paths: list[str]
+    Kind: str = "tech"
 
 
 class ConflictActionPayload(BaseModel):
@@ -169,14 +177,21 @@ def delete_source(source_id: int):
 # Просмотр и импорт (шаги 5.3 и 5.4)
 # ----------------------------------------------------------------------
 @router.post("/sources/{source_id}/preview")
-def preview_source(source_id: int, request: Request):
-    """Файлы источника с состояниями до записи в базу."""
+def preview_source(source_id: int, request: Request, kind: str = "tech"):
+    """Файлы источника с состояниями до записи в базу.
+
+    kind — вид документации, в который выполняется импорт: состояния
+    «новый»/«без изменений»/«конфликт» считаются по статьям этого
+    вида (один и тот же файл в другом виде — «новый»).
+    """
+    if kind not in KINDS:
+        return _error(400, "Вид документации — tech или user.")
     source = _source_or_404(source_id)
     if isinstance(source, JSONResponse):
         return source
     try:
         with _github(request) as client:
-            return importer_service.preview_files(source, client)
+            return importer_service.preview_files(source, client, kind=kind)
     except GitHubError as exc:
         return _error(exc.status, str(exc))
     except sources_service.SourceError as exc:
@@ -187,9 +202,14 @@ def preview_source(source_id: int, request: Request):
 def import_source(source_id: int, payload: ImportPayload, request: Request):
     """Запустить импорт выбранных файлов в фоне; ответ — job_id.
 
-    Импорт не блокирует интерфейс: ход выполнения виден по
-    `GET /api/jobs/{job_id}`; ошибка одного файла не отменяет остальные.
+    Статьи создаются в виде документации payload.Kind (tech — по
+    умолчанию, как раньше; user — импорт в пользовательскую
+    документацию). Импорт не блокирует интерфейс: ход выполнения
+    виден по `GET /api/jobs/{job_id}`; ошибка одного файла не
+    отменяет остальные.
     """
+    if payload.Kind not in KINDS:
+        return _error(400, "Вид документации — tech или user.")
     source = _source_or_404(source_id)
     if isinstance(source, JSONResponse):
         return source
@@ -210,7 +230,8 @@ def import_source(source_id: int, payload: ImportPayload, request: Request):
 
         job.total = len(payload.Paths)
         summary = importer_service.run_import(
-            source, payload.Paths, client, user, image_limit, progress=progress
+            source, payload.Paths, client, user, image_limit,
+            progress=progress, kind=payload.Kind,
         )
         client.close()
         return summary

@@ -8,8 +8,12 @@
   (`docs/guide/install.md` при папке `docs` → `guide/install`);
 * `Title` — первый заголовок `# `, при его отсутствии — имя файла;
 * `Section` — имя папки файла; файлы в корне папки источника — «Общее»;
-* `Kind` — всегда `tech`; содержимое декодируется как UTF-8 (BOM
-  удаляется), при неудаче — как cp1251.
+* `Kind` — вид документации, выбранный при импорте (по умолчанию
+  `tech` — техническая; импорт в пользовательскую задаётся параметром
+  `kind`); содержимое декодируется как UTF-8 (BOM удаляется), при
+  неудаче — как cp1251. Повторный импорт сопоставляет статьи по Slug
+  внутри того же вида: один и тот же файл может лежать и в технической,
+  и в пользовательской документации как две статьи.
 
 Состояния файла при повторном импорте (раздел 8.5):
 
@@ -182,9 +186,14 @@ class FilePreview:
     doc_id: int | None
 
 
-def _status_for(source: dict, entry, program_id: int) -> tuple[str, str | None, int | None]:
+def _status_for(
+    source: dict, entry, program_id: int, kind: str = KIND_TECH
+) -> tuple[str, str | None, int | None]:
     """Состояние файла: сравнение sha со статьёй и проверка локальных правок.
 
+    Статья ищется по Slug внутри выбранного вида документации
+    (``kind``): один и тот же файл может быть импортирован и в
+    техническую, и в пользовательскую документацию как две статьи.
     Статья не редактировалась после импорта, если её текущая ревизия
     создана импортом (`Origin = github`): правка в редакторе или
     восстановление ревизии делает `Origin` другим, и файл попадает
@@ -194,7 +203,7 @@ def _status_for(source: dict, entry, program_id: int) -> tuple[str, str | None, 
     slug = file_slug(rel)
     if slug is None:
         return STATUS_SKIPPED, "Недопустимое имя файла для Slug (пробелы или спецсимволы).", None
-    doc = docs_service.get_doc_by_slug(program_id, KIND_TECH, slug)
+    doc = docs_service.get_doc_by_slug(program_id, kind, slug)
     if doc is None:
         return STATUS_NEW, None, None
     if doc.get("SourceSha") == entry.sha:
@@ -223,18 +232,20 @@ def _source_files(source: dict, client: GitHubClient) -> list:
     return files
 
 
-def preview_files(source: dict, client: GitHubClient) -> dict:
+def preview_files(source: dict, client: GitHubClient, kind: str = KIND_TECH) -> dict:
     """Файлы источника с состояниями для диалога импорта (шаг 5.3).
 
     Новые и изменённые файлы в диалоге включены; «без изменений» и
-    конфликты выключены и не импортируются.
+    конфликты выключены и не импортируются. Состояния считаются для
+    выбранного вида документации ``kind`` (техническая по умолчанию):
+    один и тот же файл в другом виде — «новый».
     """
     program_id = source["ProgramID"]
     entries = _source_files(source, client)
     files: list[FilePreview] = []
     for entry in entries:
         rel = relative_path(entry.path, source["Path"]) or ""
-        status, reason, doc_id = _status_for(source, entry, program_id)
+        status, reason, doc_id = _status_for(source, entry, program_id, kind)
         if status != STATUS_SKIPPED and not entry.path.lower().endswith(DOC_EXTENSIONS):
             status, reason = STATUS_SKIPPED, (
                 "Импортируются только файлы .md и .markdown "
@@ -396,14 +407,15 @@ def _import_one(
     client: GitHubClient,
     user: str,
     image_limit: int,
+    kind: str = KIND_TECH,
 ) -> tuple[str, str | None, list[str]]:
     """Импортировать один файл. Возвращает (результат, ошибка, предупреждения).
 
     результат: created / updated / unchanged / conflict / error.
-    «unchanged» — контрольная сумма совпала: файл пропускается без
-    ревизии (раздел 8.5). Ошибка и конфликт не отменяют остальные
-    файлы; предупреждения — о пропущенных изображениях (ссылки
-    в тексте не менялись).
+    Существующая статья ищется по Slug внутри вида ``kind``; «unchanged» —
+    контрольная сумма совпала: файл пропускается без ревизии (раздел 8.5).
+    Ошибка и конфликт не отменяют остальные файлы; предупреждения —
+    о пропущенных изображениях (ссылки в тексте не менялись).
     """
     rel = relative_path(entry.path, source["Path"]) or ""
     slug = file_slug(rel)
@@ -412,7 +424,7 @@ def _import_one(
     if not entry.path.lower().endswith(DOC_EXTENSIONS):
         return "error", "Импортируются только файлы .md и .markdown.", []
     program_id = source["ProgramID"]
-    existing = docs_service.get_doc_by_slug(program_id, KIND_TECH, slug)
+    existing = docs_service.get_doc_by_slug(program_id, kind, slug)
     if existing is not None and existing.get("SourceSha") == entry.sha:
         return "unchanged", None, []
 
@@ -434,7 +446,7 @@ def _import_one(
     if existing is None:
         doc = docs_service.create_doc(
             program_id=program_id,
-            kind=KIND_TECH,
+            kind=kind,
             section=section,
             title=title,
             slug=slug,
@@ -457,7 +469,7 @@ def _import_one(
         try:
             docs_service.update_doc(
                 doc_id,
-                kind=KIND_TECH,
+                kind=kind,
                 section=section,
                 title=title,
                 content=content,
@@ -492,9 +504,12 @@ def run_import(
     user: str,
     image_limit: int,
     progress=None,
+    kind: str = KIND_TECH,
 ) -> dict:
     """Импортировать выбранные файлы (задание шага 5.4).
 
+    Статьи создаются в виде документации ``kind`` (техническая по
+    умолчанию, пользовательская — при выборе в диалоге импорта).
     Файлы обрабатываются по очереди; ошибка одного не отменяет
     остальные. Возвращает итог: импортировано, обновлено, пропущено,
     ошибок, число предложенных записей об обновлениях (шаг 5.6).
@@ -518,7 +533,7 @@ def run_import(
         else:
             try:
                 outcome, error, file_warnings = _import_one(
-                    source, entry, client, user, image_limit
+                    source, entry, client, user, image_limit, kind
                 )
             except GitHubError as exc:
                 outcome, error, file_warnings = "error", str(exc), []
@@ -565,7 +580,11 @@ def collect_conflicts(program_id: int, client: GitHubClient) -> list[dict]:
 
     Конфликт: статья импортирована, файл в репозитории изменился,
     а текущая ревизия статьи создана не импортом. Ответ содержит
-    локальный и удалённый текст для сравнения.
+    локальный и удаленный текст для сравнения.
+
+    Статья ищется по Slug в обоих видах документации: файл мог быть
+    импортирован и в техническую, и в пользовательскую — это две
+    статьи, и конфликт каждой показывается отдельно.
     """
     conflicts: list[dict] = []
     for source in sources_service.list_sources(program_id):
@@ -574,42 +593,51 @@ def collect_conflicts(program_id: int, client: GitHubClient) -> list[dict]:
             slug = file_slug(rel)
             if slug is None:
                 continue
-            doc = docs_service.get_doc_by_slug(program_id, KIND_TECH, slug)
-            if doc is None or doc.get("SourceSha") == entry.sha:
-                continue
-            current = docs_service.get_current_revision(doc["ID"])
-            if current is not None and current.get("Origin") == "github":
-                continue  # просто изменён, конфликтов нет
-            remote_content = None
-            try:
-                remote_content = decode_markdown(
-                    client.get_file(
-                        source["Owner"], source["Repo"], entry.path,
-                        source["Branch"], size_hint=entry.size,
-                    )
-                )
-            except GitHubError:
-                remote_content = None  # файл недоступен — сравнение недоступно
-            conflicts.append(
-                {
-                    "DocID": doc["ID"],
-                    "DocTitle": doc["Title"],
-                    "Slug": doc["Slug"],
-                    "SourceID": source["ID"],
-                    "Source": source["RepoFull"],
-                    "Branch": source["Branch"],
-                    "Path": entry.path,
-                    "RemoteSha": entry.sha,
-                    "LocalContent": current.get("Content") if current else doc.get("Content"),
-                    "RemoteContent": remote_content,
-                    "Reason": (
-                        "Статья изменена локально после прошлого импорта."
-                        if doc.get("SourceRepo")
-                        else "Статья с таким Slug создана локально, а не импортом."
-                    ),
-                }
-            )
+            for kind in docs_service.KINDS:
+                doc = docs_service.get_doc_by_slug(program_id, kind, slug)
+                if doc is None or doc.get("SourceSha") == entry.sha:
+                    continue
+                _append_conflict(conflicts, source, entry, doc, client)
     return conflicts
+
+
+def _append_conflict(
+    conflicts: list[dict], source: dict, entry, doc: dict, client: GitHubClient
+) -> None:
+    """Добавить конфликт статьи, если её правка локальная (шаг 5.5)."""
+    current = docs_service.get_current_revision(doc["ID"])
+    if current is not None and current.get("Origin") == "github":
+        return  # просто изменён, конфликтов нет
+    remote_content = None
+    try:
+        remote_content = decode_markdown(
+            client.get_file(
+                source["Owner"], source["Repo"], entry.path,
+                source["Branch"], size_hint=entry.size,
+            )
+        )
+    except GitHubError:
+        remote_content = None  # файл недоступен — сравнение недоступно
+    conflicts.append(
+        {
+            "DocID": doc["ID"],
+            "DocTitle": doc["Title"],
+            "Slug": doc["Slug"],
+            "Kind": doc["Kind"],
+            "SourceID": source["ID"],
+            "Source": source["RepoFull"],
+            "Branch": source["Branch"],
+            "Path": entry.path,
+            "RemoteSha": entry.sha,
+            "LocalContent": current.get("Content") if current else doc.get("Content"),
+            "RemoteContent": remote_content,
+            "Reason": (
+                "Статья изменена локально после прошлого импорта."
+                if doc.get("SourceRepo")
+                else "Статья с таким Slug создана локально, а не импортом."
+            ),
+        }
+    )
 
 
 def resolve_conflict(
@@ -669,7 +697,9 @@ def resolve_conflict(
     try:
         docs_service.update_doc(
             doc_id,
-            kind=KIND_TECH,
+            # Вид статьи не меняется при разрешении конфликта: статья
+            # могла быть перенесена в пользовательскую документацию.
+            kind=doc["Kind"],
             section=file_section(rel),
             title=file_title(content, rel),
             content=content,

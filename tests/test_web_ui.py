@@ -73,6 +73,7 @@ class TestLayout:
             'id="search-input"',             # поиск по документации
             'id="refresh-button"',           # кнопка «Обновить»
             'id="edit-button"',              # кнопка «Редактировать»
+            'id="move-button"',              # перенос статьи в другой вид
             'id="new-button"',               # кнопка «Новая»
             'id="history-button"',
             'id="sources-button"',         # импорт из GitHub (шаг 5.1)
@@ -479,6 +480,32 @@ class TestSourcesContracts:
         for state in ["new", "changed", "unchanged", "conflict", "skipped"]:
             assert state in sources, state
         assert "новых:" in sources and "изменённых:" in sources
+
+    def test_preview_dialog_target_kind(self):
+        """Импорт из GitHub — выбор вида документации (tech или user).
+
+        Состояния в диалоге считаются по статьям выбранного вида,
+        смена вида перезагружает таблицу, Kind передаётся в импорт.
+        """
+        sources = self.read("sources.js")
+        api_js = self.read("api.js")
+        assert "Импортировать в вид документации" in sources
+        assert 'value: "tech"' in sources and 'value: "user"' in sources
+        assert "loadPreview" in sources          # смена вида перезагружает состояния
+        assert "importSource(source.ID, paths, kind)" in sources
+        assert "previewSource(source.ID, kindSelect.value)" in sources
+        assert "kind=${kind" in api_js           # preview?kind=
+        assert "Kind: kind" in api_js            # импорт с выбранным видом
+
+    def test_move_doc_between_kinds(self, client):
+        """Перенос статьи между видами без редактора: кнопка «Перенести…»."""
+        app_js = self.read("app.js")
+        assert "Перенести статью" in app_js
+        assert "syncKindSwitch" in app_js        # дерево переключается на новый вид
+        assert "BaseRevID" in app_js              # перенос не затирает чужие правки
+        html = client.get("/").text
+        assert 'id="move-button"' in html
+        assert "техническая ↔ пользовательская" in html
 
     def test_job_progress_rules(self):
         """Шаг 5.4: ход импорта в фоне, итог, единый диалог записей (5.6)."""

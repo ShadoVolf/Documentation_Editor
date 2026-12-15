@@ -1,4 +1,4 @@
-// sources.js — импорт технической документации из GitHub (шаги 5.1–5.6).
+// sources.js — импорт документации из GitHub (шаги 5.1–5.6).
 //
 // Панель «GitHub…» выбранной программы:
 //   * список источников (репозиторий, ветка, папка, маска, последняя
@@ -7,7 +7,9 @@
 //     как на GitHub, посимвольно, включая регистр букв;
 //   * диалог просмотра файлов перед импортом: таблица с флажками и
 //     состояниями «новый», «изменён», «без изменений», «конфликт»
-//     (шаг 5.3);
+//     (шаг 5.3). Вид документации для импорта выбирается в диалоге
+//     (техническая по умолчанию или пользовательская); состояния
+//     считаются по статьям выбранного вида;
 //   * ход импорта в фоне и итог: импортировано, обновлено, пропущено,
 //     ошибок, предложенных записей об обновлениях (шаги 5.4 и 5.6);
 //   * экран конфликтов: сравнение локальной версии и версии из GitHub,
@@ -275,6 +277,15 @@ function openPreview({ source, programId, onDocsChanged, onDraftsChanged, onChan
   const message = el("p", { class: "field-error", role: "alert" });
   const tableWrap = el("div", {});
   const countLine = el("p", { class: "tree-empty" });
+  // Вид документации, в которую импортируются файлы: техническая —
+  // как раньше, пользовательская — «экспорт из GitHub» в неё. Смена
+  // вида перезагружает состояния: один и тот же файл в другом виде
+  // считается «новым».
+  const kindSelect = el("select", { class: "editor-input", id: "import-kind" }, [
+    el("option", { value: "tech", text: "Техническая", selected: true }),
+    el("option", { value: "user", text: "Пользовательская" }),
+  ]);
+  kindSelect.addEventListener("change", loadPreview);
   const importButton = el("button", {
     class: "btn btn--primary", type: "button", text: "Импортировать выбранные",
     onClick: startImport,
@@ -286,9 +297,15 @@ function openPreview({ source, programId, onDocsChanged, onDraftsChanged, onChan
     { onClose: () => backdrop.remove(), id: "import-preview" },
   );
   body.append(
+    el("div", { class: "source-form" }, [
+      el("label", {}, [
+        el("span", { text: "Импортировать в вид документации" }),
+        kindSelect,
+      ]),
+    ]),
     el("p", {
       class: "tree-empty",
-      text: "Файлы, которые станут статьями технической документации. "
+      text: "Файлы, которые станут статьями выбранного вида документации. "
         + "Новые и изменённые включены; «без изменений» и конфликты не импортируются.",
     }),
     tableWrap,
@@ -301,14 +318,23 @@ function openPreview({ source, programId, onDocsChanged, onDraftsChanged, onChan
   document.body.appendChild(backdrop);
 
   tableWrap.replaceChildren(el("p", { class: "tree-empty", text: "Загрузка списка файлов…" }));
-  api.previewSource(source.ID)
-    .then((data) => renderFiles(data))
-    .catch((error) => {
-      tableWrap.replaceChildren();
-      message.textContent = error.message;
-    });
+  loadPreview().catch((error) => {
+    tableWrap.replaceChildren();
+    message.textContent = error.message;
+  });
 
   let rows = [];
+
+  async function loadPreview() {
+    message.textContent = "";
+    importButton.disabled = true;
+    importButton.textContent = "Импортировать выбранные";
+    tableWrap.replaceChildren(
+      el("p", { class: "tree-empty", text: "Загрузка списка файлов…" }),
+    );
+    const preview = await api.previewSource(source.ID, kindSelect.value);
+    renderFiles(preview);
+  }
 
   function renderFiles(preview) {
     rows = preview.files.map((file) => {
@@ -366,11 +392,12 @@ function openPreview({ source, programId, onDocsChanged, onDraftsChanged, onChan
 
   async function startImport() {
     message.textContent = "";
+    const kind = kindSelect.value;
     const paths = rows.filter((row) => row.checkbox.checked).map((row) => row.file.Path);
     if (!paths.length) return;
     importButton.disabled = true;
     try {
-      const { job_id } = await api.importSource(source.ID, paths);
+      const { job_id } = await api.importSource(source.ID, paths, kind);
       backdrop.remove();
       openJobDialog(job_id, {
         programId,

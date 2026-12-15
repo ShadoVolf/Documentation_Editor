@@ -42,9 +42,31 @@ hiddenimports = (
         "app.config",
         "app.db",
         "app.server",
+        # Модули API перечислены явно: срез статьи и мастер — шаги 6.2/7.1,
+        # вход по паролю — 9.1, экспорт — 9.2, интеграция с GitHub — этап 10.
         "app.api.settings",
         "app.api.setup",       # мастер первого запуска (шаг 6.2)
         "app.api.auth",        # вход по паролю и пользователи (шаг 9.1)
+        "app.api.docs",
+        "app.api.revisions",
+        "app.api.images",
+        "app.api.search",
+        "app.api.programs",
+        "app.api.changes",
+        "app.api.export",      # экспорт в Word, PDF и статический сайт (9.2)
+        "app.api.sources",     # источники GitHub: MD из любой ветки, issues
+        "app.api.issues",      # забор issues в историю обновлений (10.x)
+        "app.api.releases",
+        "app.api.publish",     # публикация справки на GitHub Pages
+        # Служебные модули GitHub-интеграции (этап 10): клиент API, импорт
+        # в пользовательскую/техническую документацию, перенос статей.
+        "app.services.github",
+        "app.services.importer",
+        "app.services.issues",
+        "app.services.publish",
+        "app.services.releases",
+        "app.services.sources",
+        "tools.db_init",       # создание таблиц при первом запуске exe
     ]
 )
 

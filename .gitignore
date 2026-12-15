@@ -13,6 +13,7 @@ env/
 # Каталоги сборки PyInstaller
 build/dist/
 build/build/
+build/DocumentationEditor/
 dist/
 *.spec.bak
 

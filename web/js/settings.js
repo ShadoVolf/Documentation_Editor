@@ -88,6 +88,13 @@ export function openSettings() {
   const portInput = el("input", {
     class: "editor-input", type: "number", min: "1", max: String(PORT_MAX), placeholder: "8097",
   });
+  // Документы ТУ (PDF): папка на машине запуска сервера и отключаемое
+  // преобразование в текст для поиска.
+  const pdfFolderInput = el("input", {
+    class: "editor-input", type: "text",
+    placeholder: "например, C:\\ТУ\\pdf или /srv/tu",
+  });
+  const pdfTextCheckbox = el("input", { type: "checkbox", id: "settings-pdf-text" });
   const saveButton = el("button", {
     class: "btn btn--primary", type: "button", text: "Сохранить",
     onClick: save,
@@ -231,6 +238,36 @@ export function openSettings() {
         + "сервера применяются после перезапуска приложения. Логин и пароль "
         + "передаются по сети как есть — для выхода в интернет нужен HTTPS.",
     }),
+    el("h4", { text: "Документы ТУ (PDF):"}),
+    el("div", { class: "source-form" }, [
+      el("label", {}, [
+        el("span", { text: "Папка PDF на этом компьютере (сервере) — одна, для совместимости" }),
+        pdfFolderInput,
+      ]),
+    ]),
+    el("div", { class: "radio-group" }, [
+      el("label", {}, [
+        pdfTextCheckbox,
+        el("span", {}, [
+          "Преобразовывать PDF с текстовым слоем в текст для поиска",
+          el("span", {
+            class: "radio-group__hint",
+            text: " — снимите галочку, чтобы всегда показывать страницы как "
+              + "изображения без текста; у сканов текста нет в любом случае",
+          }),
+        ]),
+      ]),
+    ]),
+    el("p", {
+      class: "tree-empty",
+      text: "Файлы открываются кнопкой «ТУ (PDF)…». Список папок с названиями "
+        + "(алиасами) ведётся в самой панели «ТУ (PDF)…» кнопкой «Добавить папку…» "
+        + "(администратор) — папки сохраняются в config.ini на этом компьютере "
+        + "секциями [pdf_docs.*]; это поле остаётся для одной папки без названия. "
+        + "У файла с текстовым слоем текст используется для поиска и показывается "
+        + "по кнопке «Текст страницы»; сканы без текстового слоя показываются "
+        + "только как изображения.",
+    }),
     message,
     el("h4", { text: "Пользователи входа" }),
     el("p", {
@@ -273,6 +310,8 @@ export function openSettings() {
     dbRadio.checked = source === "db";
     usersTableInput.value = settings["auth.users_table"] || "";
     adminRoleInput.value = settings["auth.admin_role"] || "";
+    pdfFolderInput.value = settings["pdf.folder"] || "";
+    pdfTextCheckbox.checked = settings["pdf.text_search"] !== false;
     applySourceSwitch();
   }
 
@@ -389,6 +428,10 @@ export function openSettings() {
     const host = hostInput.value.trim();
     if (host) updates["server.host"] = host;
     if (portInput.value !== "") updates["server.port"] = port;
+    // Документы ТУ (PDF): пустая папка — функция не задана (панель
+    // сообщит об этом); галочка текста применяется как есть.
+    updates["pdf.folder"] = pdfFolderInput.value.trim();
+    updates["pdf.text_search"] = pdfTextCheckbox.checked;
 
     saveButton.disabled = true;
     try {

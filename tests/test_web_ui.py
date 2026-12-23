@@ -471,6 +471,33 @@ class TestSourcesContracts:
         assert "addSource" in sources and "updateSource" in sources
         assert "deleteSource" in sources
 
+    def test_branches_dropdown(self):
+        """Подсказка веток — свой выпадающий список вместо нативного datalist.
+
+        Chrome фильтрует варианты datalist по значению поля, поэтому с
+        предзаполненной веткой (например, «main») список открывается
+        пустым, хотя ветки загружены и счётчик в подсказке верный.
+        Стрелка у поля «Ветка» должна открывать полный список загруженных
+        веток без фильтрации; выбор имени подставляет его в поле.
+        """
+        sources = self.read("sources.js")
+        for fragment in [
+            "branch-picker", "branch-picker__arrow",
+            "branch-choices", "branch-choices__item",
+            "showBranchChoices", "hideBranchChoices",
+            "branchNames = branches",          # список после загрузки с GitHub
+            "branch.value = name",             # выбор ветки подставляет имя
+            "Нажмите стрелку у поля «Ветка»",
+        ]:
+            assert fragment in sources, fragment
+        # Нативный datalist больше не используется: в Chrome он пуст
+        # при предзаполненном поле (упоминания в комментариях допустимы).
+        assert 'el("datalist"' not in sources
+        assert "github-branches-list" not in sources
+        css = (web_dir() / "css" / "app.css").read_text(encoding="utf-8")
+        for fragment in [".branch-picker", ".branch-choices", ".branch-choices[hidden]"]:
+            assert fragment in css, fragment
+
     def test_preview_dialog_rules(self):
         """Шаг 5.3: таблица файлов с флажками, состояния, счётчики."""
         sources = self.read("sources.js")

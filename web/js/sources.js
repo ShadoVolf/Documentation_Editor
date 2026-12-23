@@ -163,16 +163,30 @@ export function openSourcesPanel({ programId, programName, onDocsChanged, onDraf
     const owner = el("input", { class: "editor-input", type: "text", placeholder: "Владелец (например, ShadoVolf)" });
     const repo = el("input", { class: "editor-input", type: "text", placeholder: "Репозиторий (например, MeasureJ2)" });
     // Подсказка имён веток: список загружается с GitHub по кнопке ниже и
-    // подставляется в datalist — имя ветки всегда совпадает с GitHub
-    // посимвольно, включая регистр (Main_test и main_test — разные ветки).
-    const branchList = el("datalist", { id: "github-branches-list" });
+    // открывается стрелкой у поля «Ветка». Свой выпадающий список вместо
+    // нативного datalist: Chrome фильтрует варианты datalist по значению
+    // поля, и с предзаполненным именем ветки (например, «main») список
+    // открывается пустым, хотя ветки загружены и счётчик в подсказке
+    // верный. Свой список всегда показывает все ветки; имя совпадает
+    // с GitHub посимвольно, включая регистр (Main_test и main_test —
+    // разные ветки).
+    // Имена веток последней загрузки с GitHub — источник выпадающего списка.
+    let branchNames = [];
+    const branch = el("input", {
+      class: "editor-input", type: "text",
+      value: source ? source.Branch : "main",
+    });
+    const branchChoice = el("div", { class: "branch-choices", hidden: true });
+    const branchArrow = el("button", {
+      class: "btn branch-picker__arrow", type: "button", text: "▾",
+      title: "Ветки не загружены: нажмите «Ветки с GitHub…»",
+      "aria-expanded": "false", disabled: true,
+      onClick: () => (branchChoice.hidden ? showBranchChoices() : hideBranchChoices()),
+    });
+    const branchPicker = el("div", { class: "branch-picker" }, [branch, branchArrow, branchChoice]);
     const branchHint = el("div", {
       class: "source-hint",
       text: "Имя ветки — как на GitHub, включая регистр букв.",
-    });
-    const branch = el("input", {
-      class: "editor-input", type: "text",
-      value: source ? source.Branch : "main", list: "github-branches-list",
     });
     const path = el("input", { class: "editor-input", type: "text", placeholder: "Папка (пусто — корень репозитория)" });
     const include = el("input", { class: "editor-input", type: "text", value: source ? source.Include : "*.md" });
@@ -193,8 +207,7 @@ export function openSourcesPanel({ programId, programName, onDocsChanged, onDraf
       el("div", { class: "source-form" }, [
         el("label", {}, [el("span", { text: "Владелец" }), owner]),
         el("label", {}, [el("span", { text: "Репозиторий" }), repo]),
-        el("label", {}, [el("span", { text: "Ветка" }), branch, branchHint]),
-        branchList,
+        el("label", {}, [el("span", { text: "Ветка" }), branchPicker, branchHint]),
         el("label", {}, [el("span", { text: "Папка" }), path]),
         el("label", {}, [el("span", { text: "Маска файлов" }), include]),
       ]),
@@ -208,6 +221,33 @@ export function openSourcesPanel({ programId, programName, onDocsChanged, onDraf
       ]),
     );
 
+    // Клик мимо списка и Esc закрывают его: слушатели висят на backdrop,
+    // поэтому уходят вместе с диалогом и не влияют на другие формы.
+    backdrop.addEventListener("mousedown", (event) => {
+      if (!branchPicker.contains(event.target)) hideBranchChoices();
+    });
+    backdrop.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") hideBranchChoices();
+    });
+
+    function showBranchChoices() {
+      // Список собирается при каждом открытии — всегда все ветки, без
+      // фильтрации по значению поля (в отличие от нативного datalist).
+      branchChoice.replaceChildren(
+        ...branchNames.map((name) => el("button", {
+          class: "branch-choices__item", type: "button", text: name,
+          onClick: () => { branch.value = name; hideBranchChoices(); branch.focus(); },
+        })),
+      );
+      branchChoice.hidden = false;
+      branchArrow.setAttribute("aria-expanded", "true");
+    }
+
+    function hideBranchChoices() {
+      branchChoice.hidden = true;
+      branchArrow.setAttribute("aria-expanded", "false");
+    }
+
     async function loadBranches() {
       message.textContent = "";
       const ownerValue = owner.value.trim();
@@ -219,14 +259,17 @@ export function openSourcesPanel({ programId, programName, onDocsChanged, onDraf
       loadBranchesButton.disabled = true;
       try {
         const { branches } = await api.githubBranches(ownerValue, repoValue);
-        branchList.replaceChildren(
-          ...branches.map((name) => el("option", { value: name })),
-        );
+        branchNames = branches;
+        hideBranchChoices();
+        branchArrow.disabled = branches.length === 0;
+        branchArrow.title = branches.length
+          ? `Показать загруженные ветки (${branches.length})`
+          : "Ветки не загружены";
         branchHint.textContent = branches.length === 0
           ? "В репозитории нет веток."
           : branches.length === 1
             ? `На GitHub только ветка ${branches[0]} — возможно, остальные не отправлены (git push).`
-            : `Веток на GitHub: ${branches.length}. Выберите имя из подсказки у поля «Ветка».`;
+            : `Веток на GitHub: ${branches.length}. Нажмите стрелку у поля «Ветка» и выберите имя из списка.`;
       } catch (error) {
         message.textContent = error.message;
       } finally {

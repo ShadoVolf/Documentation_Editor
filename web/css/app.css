@@ -726,6 +726,43 @@ button.btn--danger { border-color: var(--danger); color: var(--danger); }
 }
 .source-form input { width: 100%; }
 
+/* Поле «Ветка»: стрелка и свой выпадающий список загруженных веток.
+   Свой список вместо нативного datalist — Chrome фильтрует его варианты
+   по значению поля и открывает пустым с предзаполненной веткой. */
+.branch-picker { position: relative; display: flex; gap: 4px; }
+.branch-picker .editor-input { flex: 1; min-width: 0; }
+.branch-picker__arrow { flex: 0 0 auto; padding: 5px 10px; }
+.branch-choices {
+  position: absolute;
+  top: calc(100% + 2px);
+  left: 0;
+  right: 0;
+  z-index: 30;
+  max-height: 180px;
+  overflow-y: auto;
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: 0 6px 18px rgb(0 0 0 / 0.4);
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.branch-choices[hidden] { display: none; }
+.branch-choices__item {
+  text-align: left;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--text);
+  cursor: pointer;
+  font: inherit;
+  word-break: break-all;
+}
+.branch-choices__item:hover, .branch-choices__item:focus { background: var(--section-bg-active); }
+
 .source-progress { color: var(--color-section); }
 .source-summary { color: var(--color-header); }
 .source-problem {
